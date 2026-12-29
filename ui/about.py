@@ -1,8 +1,8 @@
 ﻿"""Fenetre « A propos » facon CanaPlan : bandeau, badges, texte justifie, GitHub / LinkedIn."""
 import os
 
-from qgis.PyQt.QtCore import Qt
-from qgis.PyQt.QtGui import QIcon
+from qgis.PyQt.QtCore import Qt, QUrl
+from qgis.PyQt.QtGui import QDesktopServices, QIcon
 from qgis.PyQt.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
 from .. import i18n
@@ -10,6 +10,8 @@ from .widgets import NOTICE_CSS
 
 REPO = "https://github.com/Cartoyoyo/CalePlan"
 LINKEDIN = "https://www.linkedin.com/in/ylaloux/"
+GUIDE_URL = REPO + "/blob/main/docs/MODE_EMPLOI.md"
+README_URL = REPO + "/blob/main/README.md"
 
 
 def read_metadata(plugin_dir):
@@ -94,6 +96,17 @@ class AboutDialog(QDialog):
         links.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(links)
         lay.addWidget(_sep())
+
+        docs = QHBoxLayout()
+        docs.addStretch()
+        for key, url in (("btn_guide", GUIDE_URL), ("ab_readme", README_URL)):
+            b = QPushButton(i18n.tr(key))
+            b.setAutoDefault(False)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _c=False, u=url: QDesktopServices.openUrl(QUrl(u)))
+            docs.addWidget(b)
+        docs.addStretch()
+        lay.addLayout(docs)
 
         close = QPushButton(i18n.tr("btn_close"))
         close.setDefault(True)

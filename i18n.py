@@ -741,3 +741,16 @@ TR.update({
         "fr": "ℹ GeoPackage : {counts}", "en": "ℹ GeoPackage: {counts}", "es": "ℹ GeoPackage: {counts}",
         "pt": "ℹ GeoPackage: {counts}", "de": "ℹ GeoPackage: {counts}"},
 })
+
+TR.update({
+    "btn_guide": {"fr": "Mode d'emploi", "en": "Guide (FR)", "es": "Guía (FR)", "pt": "Guia (FR)",
+                  "de": "Anleitung (FR)"},
+    "btn_guide_tip": {
+        "fr": "Ouvrir le mode d'emploi illustré dans le navigateur",
+        "en": "Open the illustrated user guide (in French) in the browser",
+        "es": "Abrir en el navegador la guía ilustrada (en francés)",
+        "pt": "Abrir no navegador o guia ilustrado (em francês)",
+        "de": "Bebilderte Anleitung (auf Französisch) im Browser öffnen"},
+    "ab_readme": {"fr": "Documentation (README)", "en": "Documentation (README)", "es": "Documentación (README)",
+                  "pt": "Documentação (README)", "de": "Dokumentation (README)"},
+})

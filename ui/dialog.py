@@ -8,8 +8,8 @@ import time
 from qgis.core import (QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsCsException, QgsPointXY,
                        QgsProject, QgsRasterLayer, QgsSettings)
 from qgis.gui import QgsProjectionSelectionWidget, QgsRubberBand, QgsVertexMarker
-from qgis.PyQt.QtCore import QSize, Qt, QThread, QTimer, pyqtSignal
-from qgis.PyQt.QtGui import QColor, QIcon, QPixmap
+from qgis.PyQt.QtCore import QSize, Qt, QThread, QTimer, QUrl, pyqtSignal
+from qgis.PyQt.QtGui import QColor, QDesktopServices, QIcon, QPixmap
 from qgis.PyQt.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog,
                                  QFileDialog, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
                                  QListWidgetItem, QMessageBox, QProgressBar, QPushButton, QSlider,
@@ -24,7 +24,7 @@ from ..core import transparency as K
 from ..core import transform as T
 from ..core import writer as W
 from . import dxf_layers as DL
-from .about import AboutDialog
+from .about import GUIDE_URL, AboutDialog
 from .map_tool import LineTool, NumberMarker, PickTool, line_geometry_type, set_line_geometry
 from .viewer import ImageView, array_to_qimage
 from .widgets import (ABOUT_BTN_CSS, COUNT_CSS, GO_CSS, GREEN, NOTICE_CSS, OptionCard, ToggleSwitch, section)
@@ -351,13 +351,19 @@ class CalePlanDialog(QDialog):
         for code in i18n.LANGS:
             self.cmb_lang.addItem("%s  %s" % (i18n.LANG_FLAGS[code], i18n.LANG_LABELS[code]), code)
         self.cmb_lang.setFixedHeight(26)
-        self.cmb_lang.setMinimumWidth(130)
+        self.cmb_lang.setMinimumWidth(110)
         self.cmb_lang.setCursor(Qt.CursorShape.PointingHandCursor)
         self.cmb_lang.setCurrentIndex(i18n.LANGS.index(i18n.lang()))
         self.cmb_lang.currentIndexChanged.connect(self._lang_changed)
         top.addWidget(self.cmb_lang)
+        self.btn_guide = QPushButton()
+        self.btn_guide.setFixedHeight(26)
+        self.btn_guide.setAutoDefault(False)
+        self.btn_guide.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_guide.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(GUIDE_URL)))
+        top.addWidget(self.btn_guide)
         self.btn_about = QPushButton()
-        self.btn_about.setFixedSize(90, 26)
+        self.btn_about.setFixedSize(80, 26)
         self.btn_about.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_about.setStyleSheet(ABOUT_BTN_CSS)
         self.btn_about.clicked.connect(lambda: AboutDialog(self.plugin_dir, self).exec())
@@ -529,6 +535,8 @@ class CalePlanDialog(QDialog):
         self.btn_open.setToolTip(t("open_btn"))
         self.lbl_dpi.setText(t("dpi_label"))
         self.btn_about.setText(t("btn_about"))
+        self.btn_guide.setText("📖 " + t("btn_guide"))
+        self.btn_guide.setToolTip(t("btn_guide_tip"))
         self.btn_fit.setText(t("btn_fit"))
         self.lbl_key.setText(t("key_switch"))
         self.lbl_key.setToolTip(t("key_switch_tip"))

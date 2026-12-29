@@ -33,6 +33,8 @@
 
 ## Français
 
+📖 **[Mode d'emploi illustré](docs/MODE_EMPLOI.md)** : chaque fonction, avec les captures.
+
 ### Description
 
 CalePlan ouvre un PDF multipage ou une image (JPG, PNG, TIFF, BMP, GIF) et la cale sur la carte QGIS à partir de repères que vous pointez deux fois : une fois sur le plan, une fois sur la carte. Il calcule la transformation, écrit un GeoTIFF dans le SCR du projet et l'ajoute aux couches.
@@ -120,6 +122,8 @@ Si la fenêtre cache la carte, laisser *Masquer au clic* activé (⑥) : elle di
 ---
 
 ## English
+
+📖 **[Illustrated user guide](docs/MODE_EMPLOI.md)** (in French).
 
 ### Description
 
