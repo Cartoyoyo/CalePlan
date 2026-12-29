@@ -7,7 +7,7 @@ import time
 
 from qgis.core import (QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsCsException, QgsPointXY,
                        QgsProject, QgsRasterLayer, QgsSettings)
-from qgis.gui import QgsProjectionSelectionWidget, QgsVertexMarker
+from qgis.gui import QgsProjectionSelectionWidget, QgsRubberBand, QgsVertexMarker
 from qgis.PyQt.QtCore import QSize, Qt, QThread, QTimer, pyqtSignal
 from qgis.PyQt.QtGui import QColor, QIcon, QPixmap
 from qgis.PyQt.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog,
@@ -25,7 +25,7 @@ from ..core import transform as T
 from ..core import writer as W
 from . import dxf_layers as DL
 from .about import AboutDialog
-from .map_tool import PickTool
+from .map_tool import LineTool, NumberMarker, PickTool, line_geometry_type, set_line_geometry
 from .viewer import ImageView, array_to_qimage
 from .widgets import (ABOUT_BTN_CSS, COUNT_CSS, GO_CSS, GREEN, NOTICE_CSS, OptionCard, ToggleSwitch, section)
 
@@ -39,6 +39,9 @@ if PROJECT_CRS_OPTION is None:
 ICON_CROSS = getattr(QgsVertexMarker, "ICON_CROSS", None)
 if ICON_CROSS is None:
     ICON_CROSS = QgsVertexMarker.IconType.ICON_CROSS
+ICON_CIRCLE = getattr(QgsVertexMarker, "ICON_CIRCLE", None)
+if ICON_CIRCLE is None:
+    ICON_CIRCLE = QgsVertexMarker.IconType.ICON_CIRCLE
 
 
 class WriteWorker(QThread):
@@ -161,7 +164,11 @@ class CalePlanDialog(QDialog):
         self.page = 0
         self.arr = None
         self.eff_dpi = None
-        self.points = {}              # page -> [ {fx, fy, X, Y} ]
+        self.points = {}              # page -> [ {fx, fy, X, Y, seq} ]
+        self.lines = {}               # page -> [ {plan: [(fx, fy)], map: [(X, Y)] | None, seq} ]  (polylignes de calage)
+        self._seq = 0                 # ordre de creation des points et des lignes (pour « annuler le dernier »)
+        self._line_mode = False       # bouton Polyligne enfonce : les clics sur le plan tracent une ligne
+        self._draft = []              # sommets (fx, fy) de la polyligne en cours de trace sur le plan
         self.fit = None               # dernier calage valide
         self.fit_error = ""
         self._busy = False
@@ -193,6 +200,10 @@ class CalePlanDialog(QDialog):
         self.pick_tool = PickTool(self.canvas)
         self.pick_tool.picked.connect(self._on_map_picked)
         self.pick_tool.cancelled.connect(self._cancel_pending)
+        self.line_tool = LineTool(self.canvas)
+        self.line_tool.vertexAdded.connect(self._on_map_vertex)
+        self.line_tool.vertexRemoved.connect(self._on_map_vertex_removed)
+        self.line_tool.cancelled.connect(self._cancel_pending)
 
         self.setWindowFlag(Qt.WindowType.WindowMinimizeButtonHint, True)
         self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
@@ -266,6 +277,9 @@ class CalePlanDialog(QDialog):
         for b in (self.btn_zout, self.btn_zin):
             b.setFixedWidth(30)
         self.btn_fit = QPushButton()
+        self.btn_line = QPushButton()                 # polylignes de calage (ligne contre ligne)
+        self.btn_line.setCheckable(True)
+        self.btn_line.toggled.connect(self._line_toggled)
         self.btn_undo = QPushButton()
         self.btn_zout.clicked.connect(lambda: self.view.zoom(0.8))
         self.btn_zin.clicked.connect(lambda: self.view.zoom(1.25))
@@ -274,6 +288,7 @@ class CalePlanDialog(QDialog):
         tb.addWidget(self.btn_zout)
         tb.addWidget(self.btn_zin)
         tb.addWidget(self.btn_fit)
+        tb.addWidget(self.btn_line)
         tb.addStretch(1)
         tb.addWidget(self.btn_undo)
         box2.addLayout(tb)
@@ -306,6 +321,9 @@ class CalePlanDialog(QDialog):
         self.sld_tol.valueChanged.connect(self._tol_changed)
         self.view = ImageView()
         self.view.clicked.connect(self._on_image_clicked)
+        self.view.rightClicked.connect(self._finish_draft)
+        self.view.hovered.connect(self._on_hover)
+        self.view.hoverLeft.connect(self.view.clear_rubber)
         box2.addWidget(self.view, 1)
         self.lbl_hint = QLabel()
         self.lbl_hint.setWordWrap(True)
@@ -520,6 +538,9 @@ class CalePlanDialog(QDialog):
         self.sld_tol.setToolTip(t("key_tol_tip"))
         self.lbl_tol.setToolTip(t("key_tol_tip"))
         self.btn_undo.setText(t("btn_undo"))
+        self.btn_undo.setToolTip(t("btn_undo_tip"))
+        self.btn_line.setText(t("btn_line"))
+        self.btn_line.setToolTip(t("btn_line_tip"))
         self.view.setToolTip(t("view_hint"))
         self.tbl.setHorizontalHeaderLabels([t("col_n"), t("col_img"), t("col_x"), t("col_y"), t("col_err")])
         self.btn_del.setText(t("btn_delete"))
@@ -565,6 +586,8 @@ class CalePlanDialog(QDialog):
         for w in self._dxf_only:
             w.setVisible(is_dxf)
         self.cmb_transfo.setEnabled(not is_dxf)
+        self.cmb_transfo.setVisible(not is_dxf)       # un DXF : similitude seule, le choix n'a pas lieu d'etre
+        self.lbl_transfo.setVisible(not is_dxf)
         self.chk_save.setVisible(not is_dxf)
         self._save_toggled()
         self.lbl_dpi.setText(i18n.tr("dxf_res_label" if is_dxf else "dpi_label"))
@@ -659,6 +682,8 @@ class CalePlanDialog(QDialog):
         self.n_pages = n
         self.page = 0
         self.points = {}
+        self.lines = {}
+        self._draft = []
         self.arr = None
         self._name_edited = False
         self.settings.setValue("CalePlan/last_dir", os.path.dirname(path))
@@ -726,6 +751,8 @@ class CalePlanDialog(QDialog):
         self.n_pages = 1
         self.page = 0
         self.points = {}
+        self.lines = {}
+        self._draft = []
         self.arr = None
         self._name_edited = False
         self.settings.setValue("CalePlan/last_dir", os.path.dirname(path))
@@ -818,11 +845,14 @@ class CalePlanDialog(QDialog):
         if self.dxf is not None:
             # Les reperes sont gardes en COORDONNEES DU DESSIN le temps du re-rendu : changer la
             # definition de l'apercu ne les deplace pas.
-            kept = []
+            kept, kept_lines, kept_draft = [], [], []
             if self.arr is not None and self.dxf.geo is not None:
                 h0, w0 = self.arr.shape[:2]
                 for p in self._pts():
                     kept.append((p, DX.to_dxf(self.dxf.geo, p["fx"] * w0, p["fy"] * h0)))
+                kept_lines = [(ln, [DX.to_dxf(self.dxf.geo, fx * w0, fy * h0) for fx, fy in ln["plan"]])
+                              for ln in self._lines()]
+                kept_draft = [DX.to_dxf(self.dxf.geo, fx * w0, fy * h0) for fx, fy in self._draft]
             try:
                 arr = DX.render(self.dxf, dpi * 20)
             except (RuntimeError, ValueError, MemoryError) as exc:
@@ -834,6 +864,12 @@ class CalePlanDialog(QDialog):
             for p, (x, y) in kept:
                 px, py = DX.to_pixel(self.dxf.geo, x, y)
                 p["fx"], p["fy"] = px / w1, py / h1
+            for ln, verts in kept_lines:
+                ln["plan"] = [(DX.to_pixel(self.dxf.geo, x, y)[0] / w1, DX.to_pixel(self.dxf.geo, x, y)[1] / h1)
+                              for x, y in verts]
+            if kept_draft:
+                self._draft = [(DX.to_pixel(self.dxf.geo, x, y)[0] / w1, DX.to_pixel(self.dxf.geo, x, y)[1] / h1)
+                               for x, y in kept_draft]
         else:
             try:
                 arr, eff = R.render(self.path, self.page, dpi)
@@ -875,6 +911,65 @@ class CalePlanDialog(QDialog):
     def _incomplete(self):
         return [p for p in self._pts() if p["X"] is None or p["Y"] is None]
 
+    def _lines(self):
+        return self.lines.setdefault(self.page, [])
+
+    def _complete_lines(self):
+        """Polylignes dont chaque sommet du plan a son homologue sur la carte (meme ordre)."""
+        return [ln for ln in (self._lines() if self.path else []) if len(ln["map"]) == len(ln["plan"])]
+
+    def _pending_line(self):
+        return [ln for ln in self._lines() if len(ln["map"]) < len(ln["plan"])]
+
+    def _any_pending(self):
+        """Un point attend son clic sur la carte, ou une polyligne attend son homologue sur la carte."""
+        return bool(self._incomplete() or self._pending_line())
+
+    def _map_tool_active(self):
+        return self.canvas.mapTool() in (self.pick_tool, self.line_tool) or self._hidden_for_pick
+
+    def _line_toggled(self, on):
+        self._line_mode = bool(on)
+        if not on:
+            self._draft = []
+            self.view.set_draft([])
+        self._update_hint()
+
+    def _snap_plan(self, fx, fy):
+        """(fx, fy, accroche) : sur un DXF, le point est ramene au sommet du dessin le plus proche (10 pixels
+        d'ecran) sauf Maj enfoncee ; precision du vecteur plutot que du pixel."""
+        if self.dxf is None or self.arr is None or (QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier):
+            return fx, fy, False
+        h, w = self.arr.shape[:2]
+        hit = DX.snap(self.dxf, fx * w, fy * h, 10.0 / max(self.view.transform().m11(), 1e-6))
+        if hit is None:
+            return fx, fy, False
+        return hit[0] / w, hit[1] / h, True
+
+    def _on_hover(self, fx, fy):
+        """Suivi de la souris sur le plan : segment elastique du dernier sommet de la polyligne en cours
+        jusqu'au curseur, et rond vert la ou le clic s'accrochera (DXF)."""
+        if self._busy or self.arr is None or self._picking or self._any_pending():
+            self.view.clear_rubber()
+            return
+        fx, fy, snapped = self._snap_plan(fx, fy)
+        last = self._draft[-1] if (self._line_mode and self._draft) else None
+        if last is None and not snapped:
+            self.view.clear_rubber()
+            return
+        self.view.set_rubber(last, (fx, fy), snapped)
+
+    def _finish_draft(self):
+        """Clic droit ou Entree : la polyligne du plan est finie, on trace son homologue sur la carte."""
+        if not self._line_mode or self._busy or len(self._draft) < 2 or self._any_pending():
+            return
+        self._seq += 1
+        self._lines().append({"plan": list(self._draft), "map": [], "seq": self._seq})
+        self._draft = []
+        self.view.set_draft([])
+        self._start_pick(line=True)
+        self._refresh()
+
     def _on_image_clicked(self, fx, fy):
         if self._busy or self.arr is None:
             return
@@ -888,38 +983,49 @@ class CalePlanDialog(QDialog):
             self.sw_key.blockSignals(False)
             self._key_changed()
             return
-        if self._incomplete():
+        if self._any_pending():
             self.lbl_status.setText(i18n.tr("status_waiting_map"))
             return
-        snapped = False
-        if self.dxf is not None and not (QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier):
-            # accrochage au sommet du dessin le plus proche (10 pixels d'ecran) : precision du vecteur
-            h, w = self.arr.shape[:2]
-            hit = DX.snap(self.dxf, fx * w, fy * h, 10.0 / max(self.view.transform().m11(), 1e-6))
-            if hit is not None:
-                fx, fy, snapped = hit[0] / w, hit[1] / h, True
-        self._pts().append({"fx": fx, "fy": fy, "X": None, "Y": None})
+        fx, fy, snapped = self._snap_plan(fx, fy)
+        if self._line_mode:                          # sommet de la polyligne en cours sur le plan
+            self._draft.append((fx, fy))
+            self.view.set_draft(self._draft)
+            if snapped:
+                self.log(i18n.tr("log_snap"))
+            self._update_hint()
+            return
+        self._seq += 1
+        self._pts().append({"fx": fx, "fy": fy, "X": None, "Y": None, "seq": self._seq})
         if snapped:
             self.log(i18n.tr("log_snap"))
         self._start_pick()
         self._refresh()
 
-    def _start_pick(self):
+    def _start_pick(self, line=False):
         cur = self.canvas.mapTool()
-        if cur is not self.pick_tool:
+        if cur not in (self.pick_tool, self.line_tool):
             self._prev_tool = cur
-        self.canvas.setMapTool(self.pick_tool)
-        self.iface.messageBar().pushInfo("CalePlan", i18n.tr("map_msg", n=len(self._pts())))
+        tool = self.line_tool if line else self.pick_tool
+        if line:
+            self.line_tool.set_expected(len(self._pending_line()[0]["plan"]) if self._pending_line() else 0)
+        self.canvas.setMapTool(tool)
+        if line:
+            ln = self._pending_line()[0]
+            self.iface.messageBar().pushInfo("CalePlan", i18n.tr("map_msg_line", l=self._lines().index(ln) + 1,
+                                                                 k=len(ln["map"]) + 1, n=len(ln["plan"])))
+        else:
+            self.iface.messageBar().pushInfo("CalePlan", i18n.tr("map_msg", n=len(self._pts())))
         if self.chk_hide.isChecked():
             self._hidden_for_pick = True
             self.hide()
 
     def _end_pick(self):
-        if self.canvas.mapTool() is self.pick_tool:
+        cur = self.canvas.mapTool()
+        if cur in (self.pick_tool, self.line_tool):
             if self._prev_tool is not None:
                 self.canvas.setMapTool(self._prev_tool)
             else:
-                self.canvas.unsetMapTool(self.pick_tool)
+                self.canvas.unsetMapTool(cur)
         self.iface.messageBar().clearWidgets()
         if self._hidden_for_pick:
             self._hidden_for_pick = False
@@ -941,37 +1047,95 @@ class CalePlanDialog(QDialog):
             kind = i18n.tr("transfo_sim" if self.fit["kind"] == "similarity" else "transfo_aff").split(" (")[0]
             self.log(i18n.tr("log_fit", kind=kind, n=self.fit["n"], rms="%.2f" % self.fit["rms"]))
 
+    def _on_map_vertex(self, pt):
+        """Un sommet de plus sur la carte (SCR du projet) : il est associe au sommet suivant du plan, dans le meme
+        ordre. A la fin de la ligne, chaque paire (plan, carte) devient un point de calage."""
+        pending = self._pending_line()
+        if not pending:
+            return
+        ln = pending[0]
+        q = self._to_out(pt)
+        ln["map"].append((float(q.x()), float(q.y())))
+        k, n = len(ln["map"]), len(ln["plan"])
+        if k < n:                                       # il en reste : on indique le prochain sommet a cliquer
+            self.iface.messageBar().clearWidgets()
+            self.iface.messageBar().pushInfo("CalePlan", i18n.tr("map_msg_line", l=self._lines().index(ln) + 1,
+                                                                 k=k + 1, n=n))
+            self.view.set_lines([(x["plan"], len(x["map"])) for x in self._lines()])
+            self._redraw_markers()                      # le sommet pose reste affiche (rond + numero)
+            self._update_hint()
+            return
+        self.log(i18n.tr("log_line", n=self._lines().index(ln) + 1, a=n))
+        self._end_pick()
+        self._refresh()
+        if self.fit and self.fit["n"] >= 3:
+            kind = i18n.tr("transfo_sim" if self.fit["kind"] == "similarity" else "transfo_aff").split(" (")[0]
+            self.log(i18n.tr("log_fit", kind=kind, n=self.fit["n"], rms="%.2f" % self.fit["rms"]))
+
+    def _on_map_vertex_removed(self):
+        pending = self._pending_line()
+        if pending and pending[0]["map"]:
+            pending[0]["map"].pop()
+            self.iface.messageBar().clearWidgets()
+            ln = pending[0]
+            self.iface.messageBar().pushInfo("CalePlan", i18n.tr("map_msg_line", l=self._lines().index(ln) + 1,
+                                                                 k=len(ln["map"]) + 1, n=len(ln["plan"])))
+            self.view.set_lines([(x["plan"], len(x["map"])) for x in self._lines()])
+            self._redraw_markers()
+            self._update_hint()
+
     def _cancel_pending(self):
         pts = self.points.get(self.page, [])
-        changed = False
+        changed = bool(self._draft)
+        self._draft = []
+        self.view.set_draft([])
         for p in [p for p in pts if p["X"] is None or p["Y"] is None]:
             pts.remove(p)
             changed = True
-        if self.canvas.mapTool() is self.pick_tool or self._hidden_for_pick:
+        lines = self.lines.get(self.page, [])
+        for ln in [ln for ln in lines if len(ln["map"]) < len(ln["plan"])]:
+            lines.remove(ln)
+            changed = True
+        if self._map_tool_active():
             self._end_pick()
         if changed:
             self._refresh()
 
     def _undo(self):
-        pts = self._pts()
-        if pts:
-            pts.pop()
-            if self.canvas.mapTool() is self.pick_tool or self._hidden_for_pick:
-                self._end_pick()
-            self._refresh()
+        if self._draft:                                  # d'abord les sommets de la polyligne en cours
+            self._draft.pop()
+            self.view.set_draft(self._draft)
+            self._update_hint()
+            return
+        pts, lines = self._pts(), self._lines()
+        cand = [(p.get("seq", 0), 0, p) for p in pts] + [(ln.get("seq", 0), 1, ln) for ln in lines]
+        if not cand:
+            return
+        _s, kind, item = max(cand, key=lambda c: c[0])
+        (lines if kind else pts).remove(item)
+        if self._map_tool_active():
+            self._end_pick()
+        self._refresh()
 
     def _delete_selected(self):
         r = self.tbl.currentRow()
-        pts = self._pts()
+        pts, lines = self._pts(), self._lines()
         if 0 <= r < len(pts):
             pts.pop(r)
-            if not self._incomplete() and self.canvas.mapTool() is self.pick_tool:
-                self._end_pick()
-            self._refresh()
+        elif 0 <= r - len(pts) < len(lines):
+            lines.pop(r - len(pts))
+        else:
+            return
+        if not self._any_pending() and self._map_tool_active():
+            self._end_pick()
+        self._refresh()
 
     def _clear_points(self):
         self.points[self.page] = []
-        if self.canvas.mapTool() is self.pick_tool or self._hidden_for_pick:
+        self.lines[self.page] = []
+        self._draft = []
+        self.view.set_draft([])
+        if self._map_tool_active():
             self._end_pick()
         self._refresh()
 
@@ -1027,7 +1191,7 @@ class CalePlanDialog(QDialog):
         if not new.isValid() or new == self.out_crs:
             return
         old = self.out_crs
-        converted = []
+        converted, converted_lines = [], []
         try:
             tr = self._transform(old, new)
             for pts in self.points.values():
@@ -1035,6 +1199,11 @@ class CalePlanDialog(QDialog):
                     if p["X"] is not None and p["Y"] is not None:
                         q = tr.transform(QgsPointXY(p["X"], p["Y"]))
                         converted.append((p, q.x(), q.y()))
+            for lns in self.lines.values():
+                for ln in lns:
+                    if ln["map"]:
+                        converted_lines.append((ln, [(q.x(), q.y()) for q in
+                                                     (tr.transform(QgsPointXY(x, y)) for x, y in ln["map"])]))
         except QgsCsException as exc:
             self.log(i18n.tr("log_error", detail=i18n.tr("err_crs_transform", detail=str(exc))))
             self.crs_widget.blockSignals(True)
@@ -1043,11 +1212,13 @@ class CalePlanDialog(QDialog):
             return
         for p, x, y in converted:
             p["X"], p["Y"] = x, y
+        for ln, verts in converted_lines:
+            ln["map"] = verts
         self.out_crs = new
         self.crs_widget.blockSignals(True)
         self.crs_widget.setCrs(new)
         self.crs_widget.blockSignals(False)
-        if converted:
+        if converted or converted_lines:
             self.log(i18n.tr("log_crs", authid=new.authid() or new.description()))
         self._refresh()
 
@@ -1108,6 +1279,16 @@ class CalePlanDialog(QDialog):
             self.btn_pick.setChecked(False)
             e.accept()
             return
+        if e.key() == Qt.Key.Key_Escape and self._draft:             # annule la polyligne en cours sur le plan
+            self._draft = []
+            self.view.set_draft([])
+            self._update_hint()
+            e.accept()
+            return
+        if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self._line_mode and self._draft:
+            self._finish_draft()                                       # Entree = fin de la polyligne (pas le bouton par defaut)
+            e.accept()
+            return
         super().keyPressEvent(e)
 
     # ============================================================== rafraichir
@@ -1120,6 +1301,7 @@ class CalePlanDialog(QDialog):
         self._fill_table()
         pts = self._pts() if self.path else []
         self.view.set_points([(p["fx"], p["fy"], p["X"] is not None and p["Y"] is not None) for p in pts])
+        self.view.set_lines([(ln["plan"], len(ln["map"])) for ln in (self._lines() if self.path else [])])
         self._redraw_markers()
         for col in (2, 3):
             head = self.tbl.horizontalHeaderItem(col)
@@ -1127,13 +1309,17 @@ class CalePlanDialog(QDialog):
                 head.setToolTip(i18n.tr("col_xy_tip", authid=self.out_crs.authid() or self.out_crs.description()))
         self._update_hint()
         self._update_fit_labels()
-        self.chip_points.setText(i18n.tr("chip_points", n=len(self._complete_points())))
+        n_lines = len(self._complete_lines())
+        if n_lines:
+            self.chip_points.setText(i18n.tr("chip_points_lines", n=len(self._complete_points()), l=n_lines))
+        else:
+            self.chip_points.setText(i18n.tr("chip_points", n=len(self._complete_points())))
         self._update_recap()
-        ok = self.fit is not None and not self._incomplete() and not self._busy
+        ok = self.fit is not None and not self._any_pending() and not self._busy
         if self.dxf is not None and not (self.chk_out_dxf.isChecked() or self.chk_out_gpkg.isChecked()):
             ok = False
         self.btn_go.setEnabled(bool(ok))
-        self.btn_undo.setEnabled(bool(pts))
+        self.btn_undo.setEnabled(bool(pts) or bool(self._lines() if self.path else []) or bool(self._draft))
         if self.lst_pages.count() and 0 <= self.page < self.lst_pages.count():
             self.lst_pages.item(self.page).setText(self._page_text(self.page))
 
@@ -1143,16 +1329,29 @@ class CalePlanDialog(QDialog):
     def _compute_fit(self):
         self.fit, self.fit_error, self.fit_warn = None, "", ""
         pts = self._complete_points()
-        if len(pts) < 2 or self.arr is None:
+        lns = self._complete_lines()
+        if self.arr is None:
             return
         h, w = self.arr.shape[:2]
         img = [(p["fx"] * w, p["fy"] * h) for p in pts]
         mp = [(p["X"], p["Y"]) for p in pts]
+        for ln in lns:            # polyligne : sommet i du plan <-> sommet i de la carte (meme ordre) = un point de calage
+            img += [(fx * w, fy * h) for fx, fy in ln["plan"]]
+            mp += [(x, y) for x, y in ln["map"]]
+        if len(img) < 2:
+            return
+        # un dessin DXF n'a aucune deformation de scan : similitude seule (3 points et plus =
+        # moindres carres, donc controle par l'ecart), l'affine ne ferait que cacher une erreur de pointe
+        method = "similarity" if self.dxf is not None else (self.cmb_transfo.currentData() or "auto")
         try:
-            # un dessin DXF n'a aucune deformation de scan : similitude seule (3 points et plus =
-            # moindres carres, donc controle par l'ecart), l'affine ne ferait que cacher une erreur de pointe
-            method = "similarity" if self.dxf is not None else (self.cmb_transfo.currentData() or "auto")
-            res = T.fit(img, mp, method)
+            try:
+                res = T.fit(img, mp, method)
+            except T.FitError as exc:
+                if exc.code == "collinear" and method != "similarity":   # tous les points alignes (une droite) :
+                    res = T.fit(img, mp, "similarity")                    # l'affine est impossible, la similitude non
+                    self.fit_warn = "warn_collinear_sim"
+                else:
+                    raise
         except T.FitError as exc:
             self.fit_error = {"collinear": "err_collinear"}.get(exc.code, "err_coincident")
             return
@@ -1163,10 +1362,21 @@ class CalePlanDialog(QDialog):
         if not self.out_crs.isValid() or self.out_crs.isGeographic():
             self.fit_error = "err_geographic"
             return
-        res["info"], res["n"] = info, len(pts)
+        res["info"], res["n"], res["n_lines"] = info, len(img), len(lns)
         res["img"] = img
-        dmin = min(math.hypot(a[0] - b[0], a[1] - b[1]) for i, a in enumerate(img) for b in img[i + 1:])
-        if dmin < 0.03 * max(w, h):
+        k = len(pts)                                  # ecart moyen par polyligne (ses sommets, dans l'ordre)
+        res["line_rms"] = []
+        for ln in lns:
+            seg = res["residuals"][k:k + len(ln["plan"])]
+            k += len(ln["plan"])
+            res["line_rms"].append(math.sqrt(sum(v * v for v in seg) / max(1, len(seg))))
+        iso = img[:len(pts)]
+        if len(iso) >= 2:
+            dmin = min(math.hypot(a[0] - b[0], a[1] - b[1]) for i, a in enumerate(iso) for b in iso[i + 1:])
+            if dmin < 0.03 * max(w, h):
+                self.fit_warn = "warn_close"
+        span = max(math.hypot(a[0] - b[0], a[1] - b[1]) for i, a in enumerate(img) for b in img[i + 1:])
+        if span < 0.05 * max(w, h):                    # tout ce qui est pointe tient dans un coin : rotation imprecise
             self.fit_warn = "warn_close"
         self.fit = res
 
@@ -1174,7 +1384,8 @@ class CalePlanDialog(QDialog):
         self._filling = True
         pts = self._pts() if self.path else []
         res = self.fit["residuals"] if self.fit else None
-        self.tbl.setRowCount(len(pts))
+        lns = self._lines() if self.path else []
+        self.tbl.setRowCount(len(pts) + len(lns))
         w = self.arr.shape[1] if self.arr is not None else 1
         h = self.arr.shape[0] if self.arr is not None else 1
         cx, cy = self._complete_index_map(pts)
@@ -1190,6 +1401,22 @@ class CalePlanDialog(QDialog):
                 if c not in (2, 3):
                     it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 self.tbl.setItem(i, c, it)
+        done = 0                                          # lignes : un ecart moyen par ligne (unites de carte)
+        for j, ln in enumerate(lns):
+            r = len(pts) + j
+            rms = ""
+            complete = len(ln["map"]) == len(ln["plan"])
+            if complete and self.fit and self.fit.get("line_rms") and done < len(self.fit["line_rms"]):
+                rms = "%.2f" % self.fit["line_rms"][done]
+            if complete:
+                done += 1
+            vals = ["L%d" % (j + 1), i18n.tr("row_line_plan", k=len(ln["plan"])),
+                    i18n.tr("row_line_map", k=len(ln["map"])) if ln["map"] else "…", "", rms]
+            for c, v in enumerate(vals):
+                it = QTableWidgetItem(v)
+                it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                self.tbl.setItem(r, c, it)
         self._filling = False
 
     @staticmethod
@@ -1203,24 +1430,60 @@ class CalePlanDialog(QDialog):
         self._markers = []
         if not self.path or not self.isVisible() and not self._hidden_for_pick:
             return
+        # Tout ce qui a ete pointe RESTE sur la carte tant que la fenetre est ouverte : points (croix + numero)
+        # et polylignes (trait + sommets numerotes), meme une ligne a moitie faite (en orange).
+        pts_all = self._pts()
         for p in self._complete_points():
+            pos = self._to_canvas(p["X"], p["Y"])
             m = QgsVertexMarker(self.canvas)
-            m.setCenter(self._to_canvas(p["X"], p["Y"]))
+            m.setCenter(pos)
             m.setColor(QColor("#d62828"))
             m.setIconType(ICON_CROSS)
             m.setIconSize(14)
             m.setPenWidth(2)
             self._markers.append(m)
+            self._markers.append(NumberMarker(self.canvas, pos, str(pts_all.index(p) + 1), "#d62828"))
+        for n, ln in enumerate(self._lines(), 1):
+            if not ln["map"]:
+                continue
+            done = len(ln["map"]) == len(ln["plan"])
+            color = "#d62828" if done else "#e08a00"
+            verts = [self._to_canvas(x, y) for x, y in ln["map"]]
+            if len(verts) >= 2:
+                rb = QgsRubberBand(self.canvas, line_geometry_type())
+                rb.setColor(QColor(color))
+                rb.setWidth(2)
+                set_line_geometry(rb, verts)
+                self._markers.append(rb)
+            for i, v in enumerate(verts):
+                mk = QgsVertexMarker(self.canvas)
+                mk.setCenter(v)
+                mk.setColor(QColor(color))
+                mk.setIconType(ICON_CIRCLE)
+                mk.setIconSize(10)
+                mk.setPenWidth(2)
+                self._markers.append(mk)
+                if len(verts) <= 40:                  # numero d'ordre, comme sur le plan
+                    self._markers.append(NumberMarker(self.canvas, v, ("L%d·%d" % (n, i + 1)) if i == 0 else i + 1,
+                                                      color))
 
     def _update_hint(self):
         n = len(self._complete_points())
         if self._picking:
             self.lbl_hint.setText(i18n.tr("hint_pick"))
             return
-        if not self._incomplete() and self.lbl_status.text() == i18n.tr("status_waiting_map"):
+        if not self._any_pending() and self.lbl_status.text() == i18n.tr("status_waiting_map"):
             self.lbl_status.setText(i18n.tr("status_ready"))
         if not self.path:
             txt = i18n.tr("hint_open")
+        elif self._pending_line():
+            ln = self._pending_line()[0]
+            txt = i18n.tr("hint_line_map", k=len(ln["map"]) + 1, n=len(ln["plan"]))
+            self.lbl_status.setText(i18n.tr("status_waiting_map"))
+        elif self._line_mode and self._draft:
+            txt = i18n.tr("hint_line_plan", n=len(self._draft))
+        elif self._line_mode and not self._incomplete():
+            txt = i18n.tr("hint_line_start")
         elif self._incomplete():
             txt = i18n.tr("hint_pending", n=len(self._pts()))
             self.lbl_status.setText(i18n.tr("status_waiting_map"))
@@ -1243,8 +1506,9 @@ class CalePlanDialog(QDialog):
             self.lbl_fit2.setText("")
             return
         f = self.fit
-        self.lbl_fit.setText(i18n.tr("fit_sim" if f["kind"] == "similarity" else "fit_aff", n=f["n"]))
         lines = []
+        key = ("fit_sim" if f["kind"] == "similarity" else "fit_aff") + ("_lines" if f.get("n_lines") else "")
+        self.lbl_fit.setText(i18n.tr(key, n=f["n"], l=f.get("n_lines", 0)))
         if f["n"] >= 3 and not (f["kind"] == "affine" and f["n"] == 3):
             lines.append(i18n.tr("fit_rms", v="%.2f" % f["rms"]))
         elif f["kind"] == "affine" and f["n"] == 3:
@@ -1268,6 +1532,8 @@ class CalePlanDialog(QDialog):
         page = (i18n.tr("page_item", n=self.page + 1) if R.is_pdf(self.path) and self.n_pages > 1
                 else os.path.basename(self.path))
         parts = [i18n.tr("recap_points", page=page, n=n)]
+        if self._complete_lines():
+            parts.append(i18n.tr("recap_lines", l=len(self._complete_lines())))
         if self.fit:
             kind = i18n.tr("transfo_sim" if self.fit["kind"] == "similarity" else "transfo_aff").split(" (")[0]
             parts.append("<b style=\"color:%s\">%s</b>" % (GREEN, kind))

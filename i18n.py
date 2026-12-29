@@ -84,8 +84,13 @@ TR = {
     "btn_fit": {
         "fr": "Ajuster", "en": "Fit", "es": "Ajustar", "pt": "Ajustar", "de": "Einpassen"},
     "btn_undo": {
-        "fr": "↶ Annuler le dernier point", "en": "↶ Undo last point", "es": "↶ Deshacer último punto",
-        "pt": "↶ Anular último ponto", "de": "↶ Letzten Punkt entfernen"},
+        "fr": "↶ Annuler", "en": "↶ Undo", "es": "↶ Deshacer", "pt": "↶ Anular", "de": "↶ Zurück"},
+    "btn_undo_tip": {
+        "fr": "Annuler le dernier point ou la dernière polyligne posé(e) (pendant un tracé : le dernier sommet).",
+        "en": "Undo the last point or polyline placed (while drawing: the last vertex).",
+        "es": "Deshacer el último punto o polilínea colocado (durante un trazo: el último vértice).",
+        "pt": "Anular o último ponto ou polilinha colocado (durante um traço: o último vértice).",
+        "de": "Letzten Punkt oder letzte Polylinie entfernen (beim Zeichnen: den letzten Stützpunkt)."},
     "points_title": {
         "fr": "Points de contrôle", "en": "Control points", "es": "Puntos de control",
         "pt": "Pontos de controlo", "de": "Passpunkte"},
@@ -648,6 +653,90 @@ TR.update({
         "fr": "Création des couches dans QGIS… {n}/{total}", "en": "Creating the layers in QGIS… {n}/{total}",
         "es": "Creando las capas en QGIS… {n}/{total}", "pt": "A criar as camadas no QGIS… {n}/{total}",
         "de": "Ebenen werden in QGIS erstellt… {n}/{total}"},
+    "btn_line": {"fr": "〰 Polyligne", "en": "〰 Polyline", "es": "〰 Polilínea", "pt": "〰 Polilinha",
+                 "de": "〰 Polylinie"},
+    "btn_line_tip": {
+        "fr": "Polyligne de calage : cliquez des sommets sur le plan, dans l'ordre (clic droit ou Entrée = terminer), "
+              "puis cliquez les MÊMES sommets sur la carte, dans le MÊME ordre. Chaque paire de sommets devient un "
+              "point de calage ; l'ordre donne la direction de la ligne, donc la rotation.",
+        "en": "Calibration polyline: click vertices on the plan, in order (right click or Enter = finish), then click "
+              "the SAME vertices on the map, in the SAME order. Each pair of vertices becomes a control point; the "
+              "order gives the direction of the line, hence the rotation.",
+        "es": "Polilínea de ajuste: pulse vértices en el plano, en orden (clic derecho o Intro = terminar) y luego "
+              "los MISMOS vértices en el mapa, en el MISMO orden. Cada par de vértices es un punto de control; el "
+              "orden da la dirección de la línea y, por tanto, la rotación.",
+        "pt": "Polilinha de ajuste: clique em vértices na planta, por ordem (clique direito ou Enter = terminar) e "
+              "depois nos MESMOS vértices no mapa, na MESMA ordem. Cada par de vértices é um ponto de controlo; a "
+              "ordem dá a direção da linha, logo a rotação.",
+        "de": "Anpassungs-Polylinie: Klicken Sie Stützpunkte im Plan der Reihe nach an (Rechtsklick oder Eingabe = "
+              "beenden) und dann dieselben Stützpunkte in der Karte, in derselben Reihenfolge. Jedes Paar wird zu "
+              "einem Passpunkt; die Reihenfolge gibt die Richtung der Linie und damit die Drehung."},
+    "hint_line_start": {
+        "fr": "〰 Polyligne : cliquez les sommets sur le plan, dans l'ordre. Clic droit ou Entrée = terminer.",
+        "en": "〰 Polyline: click the vertices on the plan, in order. Right click or Enter = finish.",
+        "es": "〰 Polilínea: pulse los vértices en el plano, en orden. Clic derecho o Intro = terminar.",
+        "pt": "〰 Polilinha: clique nos vértices na planta, por ordem. Clique direito ou Enter = terminar.",
+        "de": "〰 Polylinie: Klicken Sie die Stützpunkte im Plan der Reihe nach an. Rechtsklick oder Eingabe = beenden."},
+    "hint_line_plan": {
+        "fr": "〰 {n} sommet(s). Clic gauche = sommet suivant, clic droit ou Entrée = terminer, Échap = annuler.",
+        "en": "〰 {n} vertex(es). Left click = next vertex, right click or Enter = finish, Esc = cancel.",
+        "es": "〰 {n} vértice(s). Clic izquierdo = siguiente vértice, clic derecho o Intro = terminar, Esc = cancelar.",
+        "pt": "〰 {n} vértice(s). Clique esquerdo = próximo vértice, clique direito ou Enter = terminar, Esc = cancelar.",
+        "de": "〰 {n} Stützpunkt(e). Linksklick = nächster Stützpunkt, Rechtsklick oder Eingabe = beenden, Esc = abbrechen."},
+    "hint_line_map": {
+        "fr": "② Sur la carte QGIS, cliquez les MÊMES sommets dans le MÊME ordre : sommet {k}/{n} (entouré sur le "
+              "plan). Retour arrière = retirer le dernier, Échap = annuler.",
+        "en": "② On the QGIS map, click the SAME vertices in the SAME order: vertex {k}/{n} (circled on the plan). "
+              "Backspace = remove the last one, Esc = cancel.",
+        "es": "② En el mapa de QGIS, pulse los MISMOS vértices en el MISMO orden: vértice {k}/{n} (rodeado en el "
+              "plano). Retroceso = quitar el último, Esc = cancelar.",
+        "pt": "② No mapa do QGIS, clique nos MESMOS vértices na MESMA ordem: vértice {k}/{n} (circundado na planta). "
+              "Retrocesso = remover o último, Esc = cancelar.",
+        "de": "② Klicken Sie in der QGIS-Karte dieselben Stützpunkte in derselben Reihenfolge an: Stützpunkt {k}/{n} "
+              "(im Plan eingekreist). Rücktaste = letzten entfernen, Esc = abbrechen."},
+    "map_msg_line": {
+        "fr": "CalePlan : polyligne {l}, cliquez le sommet {k}/{n} (même ordre que sur le plan ; Retour arrière = "
+              "retirer le dernier, Échap = annuler).",
+        "en": "CalePlan: polyline {l}, click vertex {k}/{n} (same order as on the plan; Backspace = remove the "
+              "last, Esc = cancel).",
+        "es": "CalePlan: polilínea {l}, pulse el vértice {k}/{n} (mismo orden que en el plano; Retroceso = quitar "
+              "el último, Esc = cancelar).",
+        "pt": "CalePlan: polilinha {l}, clique no vértice {k}/{n} (mesma ordem que na planta; Retrocesso = remover "
+              "o último, Esc = cancelar).",
+        "de": "CalePlan: Polylinie {l}, klicken Sie Stützpunkt {k}/{n} (gleiche Reihenfolge wie im Plan; Rücktaste "
+              "= letzten entfernen, Esc = abbrechen)."},
+    "row_line_plan": {"fr": "plan {k}", "en": "plan {k}", "es": "plano {k}", "pt": "planta {k}", "de": "Plan {k}"},
+    "row_line_map": {"fr": "carte {k}", "en": "map {k}", "es": "mapa {k}", "pt": "mapa {k}", "de": "Karte {k}"},
+    "fit_sim_lines": {
+        "fr": "Calage : similitude ({n} points, dont {l} polyligne(s))",
+        "en": "Fit: similarity ({n} points, incl. {l} polyline(s))",
+        "es": "Ajuste: semejanza ({n} puntos, con {l} polilínea(s))",
+        "pt": "Ajuste: semelhança ({n} pontos, com {l} polilinha(s))",
+        "de": "Anpassung: Ähnlichkeit ({n} Punkte, davon {l} Polylinie(n))"},
+    "fit_aff_lines": {
+        "fr": "Calage : affine ({n} points, dont {l} polyligne(s))",
+        "en": "Fit: affine ({n} points, incl. {l} polyline(s))",
+        "es": "Ajuste: afín ({n} puntos, con {l} polilínea(s))",
+        "pt": "Ajuste: afim ({n} pontos, com {l} polilinha(s))",
+        "de": "Anpassung: affin ({n} Punkte, davon {l} Polylinie(n))"},
+    "chip_points_lines": {
+        "fr": "{n} pt · {l} ligne(s)", "en": "{n} pt · {l} line(s)", "es": "{n} pt · {l} línea(s)",
+        "pt": "{n} pt · {l} linha(s)", "de": "{n} Pkt · {l} Linie(n)"},
+    "recap_lines": {
+        "fr": "{l} polyligne(s)", "en": "{l} polyline(s)", "es": "{l} polilínea(s)", "pt": "{l} polilinha(s)",
+        "de": "{l} Polylinie(n)"},
+    "log_line": {
+        "fr": "▶ Polyligne {n} : {a} sommets associés (plan → carte, même ordre)",
+        "en": "▶ Polyline {n}: {a} vertices paired (plan → map, same order)",
+        "es": "▶ Polilínea {n}: {a} vértices asociados (plano → mapa, mismo orden)",
+        "pt": "▶ Polilinha {n}: {a} vértices associados (planta → mapa, mesma ordem)",
+        "de": "▶ Polylinie {n}: {a} Stützpunkte zugeordnet (Plan → Karte, gleiche Reihenfolge)"},
+    "warn_collinear_sim": {
+        "fr": "Points alignés : calage en similitude (l'affine est impossible sur une droite).",
+        "en": "Collinear points: fitted as a similarity (affine is impossible on a straight line).",
+        "es": "Puntos alineados: ajuste en semejanza (la afín es imposible sobre una recta).",
+        "pt": "Pontos alinhados: ajuste em semelhança (a afim é impossível numa reta).",
+        "de": "Punkte auf einer Geraden: Anpassung als Ähnlichkeit (affin ist auf einer Geraden unmöglich)."},
     "log_gpkg": {
         "fr": "ℹ GeoPackage : {counts}", "en": "ℹ GeoPackage: {counts}", "es": "ℹ GeoPackage: {counts}",
         "pt": "ℹ GeoPackage: {counts}", "de": "ℹ GeoPackage: {counts}"},

@@ -39,6 +39,9 @@ def _event_pos(e):
 
 class ImageView(QGraphicsView):
     clicked = pyqtSignal(float, float)        # fraction x, fraction y
+    rightClicked = pyqtSignal()               # clic droit sans deplacement : fin d'une polyligne
+    hovered = pyqtSignal(float, float)        # souris au-dessus de l'image (aucun bouton) : fractions x, y
+    hoverLeft = pyqtSignal()                  # la souris sort de l'image
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -56,6 +59,11 @@ class ImageView(QGraphicsView):
         self._checker = None
         self._w = self._h = 0
         self._markers = []
+        self._line_items = []
+        self._draft_items = []
+        self._rubber = None                       # segment dernier sommet -> curseur (cree a la demande)
+        self._ring = None                         # rond d'accrochage au bout du segment
+        self.viewport().setMouseTracking(True)    # mouseMoveEvent sans bouton enfonce : trace « elastique »
         self._press = None
         self._moved = False
         self._last = None
@@ -69,6 +77,10 @@ class ImageView(QGraphicsView):
         self._item = None
         self._checker = None
         self._markers = []
+        self._line_items = []
+        self._draft_items = []
+        self._rubber = None
+        self._ring = None
         self._levels = []
         self._level = 0
         self._w = self._h = 0
@@ -212,7 +224,7 @@ class ImageView(QGraphicsView):
 
     # ------------------------------------------------------------------ souris
     def mousePressEvent(self, e):
-        if e.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton):
+        if e.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton, Qt.MouseButton.RightButton):
             self._press = e.button()
             self._moved = False
             self._last = _event_pos(e)
@@ -221,6 +233,13 @@ class ImageView(QGraphicsView):
 
     def mouseMoveEvent(self, e):
         if self._press is None:
+            if self._item is not None and self._w:
+                p = self.mapToScene(_event_pos(e))
+                fx, fy = p.x() / self._w, p.y() / self._h
+                if 0.0 <= fx <= 1.0 and 0.0 <= fy <= 1.0:
+                    self.hovered.emit(fx, fy)
+                else:
+                    self.hoverLeft.emit()
             return
         pos = _event_pos(e)
         if not self._moved and (pos - self._start).manhattanLength() > 5:
@@ -246,6 +265,8 @@ class ImageView(QGraphicsView):
             fx, fy = p.x() / self._w, p.y() / self._h
             if 0.0 <= fx <= 1.0 and 0.0 <= fy <= 1.0:
                 self.clicked.emit(fx, fy)
+        elif button == Qt.MouseButton.RightButton and not moved and self._item is not None:
+            self.rightClicked.emit()
 
     # ----------------------------------------------------------------- reperes
     def set_points(self, points):
@@ -274,3 +295,115 @@ class ImageView(QGraphicsView):
             g.setZValue(10)
             self._scene.addItem(g)
             self._markers.append(g)
+
+    # ------------------------------------------------------------- polylignes
+    def _polyline_item(self, pts, color, dashed=False, width=2):
+        from qgis.PyQt.QtGui import QPainterPath
+        path = QPainterPath()
+        for i, (fx, fy) in enumerate(pts):
+            pt = QPointF(fx * self._w, fy * self._h)
+            if i == 0:
+                path.moveTo(pt)
+            else:
+                path.lineTo(pt)
+        pen = QPen(color, width)
+        pen.setCosmetic(True)
+        if dashed:
+            pen.setStyle(Qt.PenStyle.DashLine)
+        item = self._scene.addPath(path, pen)
+        item.setZValue(9)
+        return item
+
+    def _vertex_marker(self, fx, fy, color, label="", next_one=False, filled=False):
+        """Sommet d'une polyligne : rond (plein = deja associe sur la carte, creux = en attente, gros = prochain
+        sommet a cliquer sur la carte) et son numero d'ordre."""
+        g = QGraphicsItemGroup()
+        g.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations, True)
+        r = 6 if next_one else 3.5
+        pen = QPen(color, 3 if next_one else 2)
+        pen.setCosmetic(True)
+        g.addToGroup(self._scene.addEllipse(QRectF(-r, -r, 2 * r, 2 * r), pen,
+                                            QBrush(color if filled else QColor("white"))))
+        if label:
+            txt = self._scene.addText(label, QFont("Segoe UI", 8, QFont.Weight.Bold))
+            txt.setDefaultTextColor(color)
+            txt.setPos(5, -22)
+            g.addToGroup(txt)
+        g.setPos(QPointF(fx * self._w, fy * self._h))
+        g.setZValue(11)
+        self._scene.addItem(g)
+        return g
+
+    def set_lines(self, lines):
+        """lines : liste de (sommets [(fx, fy)], nombre de sommets deja associes sur la carte). Trait rouge si la
+        ligne est complete, orange tant qu'il manque des sommets ; le prochain sommet a cliquer sur la carte est
+        entoure. Chaque sommet porte son numero d'ordre (L1 devant le premier)."""
+        for it in self._line_items:
+            self._scene.removeItem(it)
+        self._line_items = []
+        if self._item is None:
+            return
+        for n, (pts, paired) in enumerate(lines, 1):
+            if len(pts) < 2:
+                continue
+            done = paired >= len(pts)
+            self._line_items.append(self._polyline_item(pts, RED if done else ORANGE))
+            numbered = len(pts) <= 40                     # au-dela, les numeros ne feraient que charger le plan
+            for i, (fx, fy) in enumerate(pts):
+                col = RED if i < paired else ORANGE
+                label = (("L%d·%d" % (n, i + 1)) if i == 0 else str(i + 1)) if numbered else ("L%d" % n if i == 0 else "")
+                self._line_items.append(self._vertex_marker(fx, fy, col, label, next_one=(not done and i == paired),
+                                                            filled=(i < paired)))
+
+    def leaveEvent(self, e):
+        super().leaveEvent(e)
+        self.hoverLeft.emit()
+
+    def clear_rubber(self):
+        if self._rubber is not None:
+            self._rubber.setVisible(False)
+        if self._ring is not None:
+            self._ring.setVisible(False)
+
+    def set_rubber(self, a, b, snapped=False):
+        """Segment pointille du dernier sommet `a` (fx, fy) jusqu'au curseur `b` ; `a` peut etre None (aucun
+        segment, seulement le rond d'accrochage). Les items sont crees une fois puis deplaces : leger a 60 Hz."""
+        if self._item is None or b is None:
+            self.clear_rubber()
+            return
+        if a is not None:
+            if self._rubber is None:
+                pen = QPen(ORANGE, 2)
+                pen.setCosmetic(True)
+                pen.setStyle(Qt.PenStyle.DashLine)
+                self._rubber = self._scene.addLine(0, 0, 0, 0, pen)
+                self._rubber.setZValue(10)
+            self._rubber.setLine(a[0] * self._w, a[1] * self._h, b[0] * self._w, b[1] * self._h)
+            self._rubber.setVisible(True)
+        elif self._rubber is not None:
+            self._rubber.setVisible(False)
+        if snapped:
+            if self._ring is None:
+                pen = QPen(QColor("#1a9b4a"), 2)
+                pen.setCosmetic(True)
+                self._ring = self._scene.addEllipse(QRectF(-7, -7, 14, 14), pen)
+                self._ring.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations, True)
+                self._ring.setZValue(12)
+            self._ring.setPos(QPointF(b[0] * self._w, b[1] * self._h))
+            self._ring.setVisible(True)
+        elif self._ring is not None:
+            self._ring.setVisible(False)
+
+    def set_draft(self, pts):
+        """Polyligne en cours de trace sur le plan (pointillee, sommets numerotes dans l'ordre des clics)."""
+        for it in self._draft_items:
+            self._scene.removeItem(it)
+        self._draft_items = []
+        if self._item is None or not pts:
+            self.clear_rubber()                 # plus de ligne en cours : le segment elastique disparait aussi
+            return
+        if len(pts) >= 2:
+            self._draft_items.append(self._polyline_item(pts, ORANGE, dashed=True))
+        for i, (fx, fy) in enumerate(pts):
+            self._draft_items.append(self._vertex_marker(fx, fy, ORANGE, str(i + 1) if len(pts) <= 40 else "",
+                                                         filled=True))
