@@ -4,7 +4,7 @@ CalePlan pose un **PDF**, une **image** (JPEG, PNG, TIFF, BMP, GIF) ou un **DXF*
 
 Le principe : vous montrez un endroit sur le plan, puis **le même endroit** sur la carte. Deux fois suffisent.
 
-> Ce mode d'emploi décrit CalePlan **1.2.0**. Le bouton *Mode d'emploi* visible sur les captures arrive avec la version suivante.
+> Ce mode d'emploi décrit CalePlan **1.2.1**.
 > Sur les captures, le **cadre orange** montre où regarder. Le projet présenté est fictif.
 
 ## Sommaire
@@ -36,7 +36,7 @@ Le principe : vous montrez un endroit sur le plan, puis **le même endroit** sur
 
 ![Icône CalePlan dans la barre des extensions de QGIS](mode_emploi/00_icone.webp)
 
-Si le dépôt QGIS propose encore une version plus ancienne que la 1.2.0, téléchargez le ZIP de la [version 1.2.0](https://github.com/Cartoyoyo/CalePlan/releases/tag/v1.2.0), puis utilisez **Installer depuis un ZIP**. Le DXF et la polyligne n'existent pas avant la 1.2.0.
+Si le dépôt QGIS propose encore une version plus ancienne que la 1.2.0, téléchargez le ZIP de la [version 1.2.1](https://github.com/Cartoyoyo/CalePlan/releases/tag/v1.2.1), puis utilisez **Installer depuis un ZIP**. Le DXF et la polyligne n'existent pas avant la 1.2.0.
 
 Il faut QGIS **3.28 ou plus récent**.
 

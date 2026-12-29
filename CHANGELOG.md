@@ -1,6 +1,6 @@
 # Changelog
 
-## [Non publié]
+## [1.2.1] - 2026-12-29
 
 ### Added
 - Mode d'emploi illustré (`docs/MODE_EMPLOI.md`), bouton **Mode d'emploi** dans la fenêtre et boutons Mode d'emploi / README dans « À propos ».
