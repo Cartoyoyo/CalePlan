@@ -2,10 +2,10 @@
 
 # <img src="docs/logo-full.png" width="420" alt="CalePlan"/>
 
-**Cale un PDF (la page de votre choix) ou une image sur la carte QGIS : un clic sur le plan, un clic sur la carte, et le GeoTIFF calé s'ajoute au projet.**
+**Cale un PDF (la page de votre choix), une image ou un DXF sur la carte QGIS : un clic sur le plan, un clic sur la carte, et le plan calé s'ajoute au projet.**
 
 [![QGIS](https://img.shields.io/badge/QGIS-3.28%2B-green?logo=qgis&logoColor=white)](https://qgis.org)
-[![Version](https://img.shields.io/badge/version-1.0.1-blue)](metadata.txt)
+[![Version](https://img.shields.io/badge/version-1.2.0-blue)](metadata.txt)
 [![License](https://img.shields.io/badge/license-GPL%20v3-orange)](LICENSE)
 [![Interface](https://img.shields.io/badge/interface-FR%20%7C%20EN%20%7C%20ES%20%7C%20PT%20%7C%20DE-1f6feb)](#français)
 
@@ -43,7 +43,9 @@ Fini l'aller-retour entre le géoréférenceur, le choix de la page d'un PDF et 
 
 - **PDF multipage** : vignettes de toutes les pages, infobulle avec le format papier (A0 à A5 ou dimensions en mm), rendu en 100, 150, 200 ou 300 dpi (150 par défaut).
 - **Images** : JPG, PNG, TIFF, BMP, GIF, ou glisser-déposer d'un fichier dans la fenêtre.
+- **DXF** : calé par similitude, avec accrochage aux sommets du dessin (Maj pour s'en passer). Il est réécrit calé en DXF et / ou en GeoPackage, et ajouté au projet dans un groupe à son nom, avec un sous-groupe par calque.
 - **Deux clics par repère** : un sur l'image, puis le même point sur la carte QGIS. La fenêtre se masque le temps du clic (option) et Échap annule. Les coordonnées X/Y se corrigent aussi à la main dans le tableau.
+- **Polylignes de calage** : bouton *Polyligne*, cliquer les sommets sur le plan (clic droit ou Entrée pour finir), puis les mêmes sommets **dans le même ordre** sur la carte. Chaque paire de sommets devient un point de calage ; deux sommets suffisent.
 - **Transformation adaptée au nombre de points** : similitude exacte à 2 points, similitude aux moindres carrés à 3 points (avec écart par point), affine à partir de 4 points. Choix « Automatique » ou forcé.
 - **Contrôle du calage** : écart par point, écart quadratique moyen, taille du pixel, rotation. Alertes pour des points alignés, identiques, trop rapprochés, un effet miroir ou un SCR de projet géographique.
 - **Couleur transparente** : pipette sur l'image, tolérance réglable, aperçu en direct sur damier. Le GeoTIFF reçoit une bande alpha (idéal pour le fond blanc d'un scan).
@@ -57,6 +59,8 @@ Fini l'aller-retour entre le géoréférenceur, le choix de la page d'un PDF et 
 
 > **Recommandé** : [PyMuPDF](https://pymupdf.readthedocs.io/) (`pip install pymupdf` dans le Python de QGIS) pour lire les PDF : rapide et fiable. Licence AGPL, donc non embarqué dans le plugin.
 > **Sinon** : le pilote PDF de GDAL fourni avec QGIS est utilisé. Les images (JPG, PNG, TIFF…) n'ont besoin de rien.
+
+> **Pour un DXF** : la bibliothèque [ezdxf](https://ezdxf.mozman.at/) (licence MIT, environ 12 Mo) est nécessaire. Le plugin propose de l'installer au premier DXF ouvert ; après une mise à jour du plugin, il peut le proposer de nouveau.
 
 - QGIS 3.28 ou plus. Le code est écrit pour Qt 5 et Qt 6 (`supportsQt6`), mais **QGIS 4 n'a pas encore été testé**.
 - Un SCR de projet **projeté** (par exemple EPSG:2154) : en degrés, le calage est refusé.
@@ -101,13 +105,14 @@ Un plan d'exemple fictif est fourni : [`docs/exemple/plan_exemple.pdf`](docs/exe
 
    Une affine sur 3 points est exacte, donc sans contrôle : le mode automatique ne la choisit qu'à partir de 4 points.
 4. **Rendre une couleur transparente** (facultatif) : activer *Rendre transparent*, cliquer la pipette 💧 puis la couleur sur l'image (le fond blanc d'un scan, par exemple), régler la tolérance en regardant le damier.
-5. **Caler** : donner le nom du GeoTIFF et le dossier (④), régler l'opacité, laisser *Ajouter au projet* activé (⑤), puis cliquer **Caler**. Pour recaler, ajouter ou déplacer un repère et cliquer de nouveau : l'image du projet est remplacée.
+5. **Caler** : donner le nom du fichier (④) ; pour garder le GeoTIFF, cocher *Enregistrer le GeoTIFF* et choisir le dossier (décoché, il est écrit dans le dossier temporaire). Pour un DXF, choisir les sorties DXF et / ou GeoPackage. Ensuite, régler l'opacité, laisser *Ajouter au projet* activé (⑤), puis cliquer **Caler**. Pour recaler, ajouter ou déplacer un repère et cliquer de nouveau : l'image du projet est remplacée.
 
 Si la fenêtre cache la carte, laisser *Masquer au clic* activé (⑥) : elle disparaît le temps du clic sur la carte puis revient.
 
 ### Limites connues
 
 - Un PDF protégé par mot de passe n'est pas lu.
+- Un DXF est calé par similitude uniquement (pas d'affine), pour ne pas déformer le dessin.
 - Un PDF est transformé en image : le vectoriel n'est pas conservé. Au-delà de 12 000 pixels de côté, la résolution du rendu est réduite automatiquement (pour un PDF, la ligne d'état indique la résolution réellement utilisée).
 - Une seule couleur transparente à la fois, avec un seul critère d'écart (le plus grand écart sur les canaux rouge, vert et bleu).
 - Pas de transformation polynomiale, projective ou par « thin plate spline » : similitude et affine uniquement.
@@ -126,7 +131,9 @@ No more juggling between the georeferencer, picking a PDF page and adding the la
 
 - **Multi-page PDF**: thumbnails of every page, tooltip with the paper size (A0 to A5 or dimensions in mm), rendered at 100, 150, 200 or 300 dpi (150 by default).
 - **Images**: JPG, PNG, TIFF, BMP, GIF, or drag and drop a file into the window.
+- **DXF**: georeferenced with a similarity, snapping to the drawing vertices (hold Shift to disable). It is rewritten as a georeferenced DXF and / or GeoPackage and added to the project in a group named after it, with one subgroup per CAD layer.
 - **Two clicks per landmark**: one on the image, then the same point on the QGIS map. The window hides during the click (option) and Esc cancels. X/Y can also be edited by hand in the table.
+- **Calibration polylines**: *Polyline* button, click the vertices on the plan (right click or Enter to finish), then the same vertices **in the same order** on the map. Each pair of vertices becomes a control point; two vertices are enough.
 - **Transformation matched to the number of points**: exact similarity with 2 points, least-squares similarity with 3 points (with error per point), affine from 4 points. "Automatic" or forced.
 - **Fit check**: error per point, root mean square error, pixel size, rotation. Warnings for collinear, identical or very close points, a mirrored result or a geographic project CRS.
 - **Transparent colour**: eyedropper on the image, adjustable tolerance, live preview on a checkerboard. The GeoTIFF gets an alpha band (handy for the white background of a scan).
@@ -140,6 +147,8 @@ No more juggling between the georeferencer, picking a PDF page and adding the la
 
 > **Recommended**: [PyMuPDF](https://pymupdf.readthedocs.io/) (`pip install pymupdf` in QGIS's Python) to read PDFs: fast and reliable. AGPL licence, so it is not bundled with the plugin.
 > **Otherwise**: the GDAL PDF driver shipped with QGIS is used. Images (JPG, PNG, TIFF…) need nothing extra.
+
+> **For a DXF**: the [ezdxf](https://ezdxf.mozman.at/) library (MIT licence, about 12 MB) is required. The plugin offers to install it when the first DXF is opened; after a plugin update it may offer it again.
 
 - QGIS 3.28 or later. The code targets Qt 5 and Qt 6 (`supportsQt6`), but **QGIS 4 has not been tested yet**.
 - A **projected** project CRS (e.g. EPSG:2154): in degrees the fit is refused.
@@ -170,13 +179,14 @@ A fictitious sample plan is provided: [`docs/exemple/plan_exemple.pdf`](docs/exe
 
    An affine on 3 points is exact, hence unchecked: Automatic mode only picks it from 4 points.
 4. **Make a colour transparent** (optional): switch on *Make transparent*, click the eyedropper 💧 then the colour on the image (a scan's white background, for instance), and tune the tolerance while watching the checkerboard.
-5. **Georeference**: set the GeoTIFF name and folder (④), adjust the opacity, keep *Add to the project* on (⑤), then click **Georeference**. To redo it, add or move a landmark and click again: the project layer is replaced.
+5. **Georeference**: set the file name (④); to keep the GeoTIFF, tick *Save the GeoTIFF* and choose the folder (when off, it is written to the temporary folder). For a DXF, choose the DXF and / or GeoPackage outputs. Then adjust the opacity, keep *Add to the project* on (⑤), then click **Georeference**. To redo it, add or move a landmark and click again: the project layer is replaced.
 
 If the window covers the map, keep *Hide on click* on (⑥): it disappears for the click on the map, then comes back.
 
 ### Known limits
 
 - A password-protected PDF is not read.
+- A DXF is georeferenced with a similarity only (no affine), so the drawing is not distorted.
 - A PDF is turned into an image: vector data is not kept. Beyond 12,000 pixels on a side the render resolution is lowered automatically (for a PDF, the status line shows the resolution actually used).
 - One transparent colour at a time, with a single distance criterion (the largest difference over the red, green and blue channels).
 - No polynomial, projective or thin-plate-spline transformation: similarity and affine only.
@@ -194,6 +204,8 @@ CalePlan abre un PDF de varias páginas (miniaturas, elección de la página) o 
 ### Funcionalidades
 
 - PDF de varias páginas con miniaturas y renderizado a 100, 150, 200 o 300 dpi; imágenes JPG, PNG, TIFF, BMP, GIF.
+- DXF: semejanza, ajuste a los vértices, salida en DXF y / o GeoPackage, un subgrupo por capa CAD (biblioteca ezdxf instalada bajo demanda).
+- Polilíneas de calibración: los mismos vértices, en el mismo orden, en el plano y en el mapa.
 - Error por punto y error cuadrático medio; avisos para puntos alineados, idénticos o muy cercanos, efecto espejo y SRC geográfico.
 - Color transparente con cuentagotas, tolerancia y vista previa sobre damero (banda alfa en el GeoTIFF).
 - GeoTIFF DEFLATE con pirámides; zoom con la rueda centrado en el cursor; interfaz en 5 idiomas.
@@ -218,6 +230,8 @@ O CalePlan abre um PDF com várias páginas (miniaturas, escolha da página) ou 
 ### Funcionalidades
 
 - PDF com várias páginas, miniaturas e renderização a 100, 150, 200 ou 300 dpi; imagens JPG, PNG, TIFF, BMP, GIF.
+- DXF: semelhança, atração aos vértices, saída em DXF e / ou GeoPackage, um subgrupo por camada CAD (biblioteca ezdxf instalada a pedido).
+- Polilinhas de calibração: os mesmos vértices, na mesma ordem, na planta e no mapa.
 - Erro por ponto e erro quadrático médio; avisos para pontos alinhados, idênticos ou muito próximos, efeito espelho e SRC geográfico.
 - Cor transparente com conta-gotas, tolerância e pré-visualização em tabuleiro (banda alfa no GeoTIFF).
 - GeoTIFF DEFLATE com pirâmides; zoom com a roda centrado no cursor; interface em 5 idiomas.
@@ -242,6 +256,8 @@ CalePlan öffnet ein mehrseitiges PDF (Vorschaubilder, Seitenwahl) oder ein Bild
 ### Funktionen
 
 - Mehrseitiges PDF mit Vorschaubildern und Rendering mit 100, 150, 200 oder 300 dpi; Bilder JPG, PNG, TIFF, BMP, GIF.
+- DXF: Ähnlichkeit, Fang auf Stützpunkte, Ausgabe als DXF und / oder GeoPackage, eine Untergruppe pro CAD-Layer (ezdxf wird bei Bedarf installiert).
+- Passpolylinien: dieselben Stützpunkte in derselben Reihenfolge im Plan und in der Karte.
 - Fehler pro Punkt und mittlerer quadratischer Fehler; Warnungen bei kollinearen, identischen oder sehr nahen Punkten, Spiegelung und geographischem KBS.
 - Transparente Farbe mit Pipette, Toleranz und Vorschau auf Schachbrett (Alphakanal im GeoTIFF).
 - GeoTIFF mit DEFLATE und Übersichten; Mausrad-Zoom auf den Cursor; Oberfläche in 5 Sprachen.
@@ -269,6 +285,7 @@ L'écriture du GeoTIFF se fait dans un fil séparé : l'interface reste libre pe
 
 | Version | Notes |
 |---------|-------|
+| **1.2.0** | Calage d'un DXF (sorties DXF et GeoPackage, un sous-groupe par calque) — polylignes de calage — repères visibles sur la carte — puce « Enregistrer le GeoTIFF », décochée par défaut |
 | **1.0.1** | Publication automatique par tag (workflow GitHub) — logo en tête du README — aucun changement de fonctionnement |
 | **1.0.0** | Première version — PDF (choix de la page, vignettes) ou image — clic sur le plan puis sur la carte — similitude dès 2 points, affine dès 4 points — GeoTIFF dans le SCR du projet — couleur transparente (pipette, tolérance, aperçu) — recalage qui remplace la couche — interface en 5 langues |
 

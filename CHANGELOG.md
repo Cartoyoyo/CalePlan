@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.2.0] - 2026-12-29
+
+### Added
+- Calage d'un **DXF** : similitude, accrochage aux sommets du dessin (Maj pour s'en passer), sortie en DXF calé et / ou GeoPackage,
+  groupe de couches au nom du DXF avec un sous-groupe par calque. La bibliothèque ezdxf (MIT) est installée à la demande.
+- **Polylignes de calage** : les sommets se cliquent sur le plan, puis dans le même ordre sur la carte ; chaque paire devient un point de calage.
+- Repères et polylignes numérotés, visibles sur la carte tant que la fenêtre est ouverte.
+- Georeferencing of a DXF and calibration polylines (vertices matched one by one, in the same order).
+
+### Changed
+- Puce « Enregistrer le GeoTIFF », **décochée par défaut** : le GeoTIFF est alors écrit dans le dossier temporaire ; la cocher pour le garder.
+
 ## [1.0.1] - 2026-11-17
 
 ### Changed
