@@ -119,6 +119,7 @@ En bas : un résumé, un message d'état, la barre de progression et les boutons
 - Au-delà de 12 000 pixels de côté, CalePlan réduit la résolution et l'indique.
 - Chaque page garde ses propres repères. **Ouvrir un autre fichier efface tous les repères.**
 - Un PDF protégé par mot de passe n'est pas lu.
+- **PyMuPDF** est recommandé pour lire les PDF (`pip install pymupdf` dans le Python de QGIS). Sans lui, CalePlan utilise le lecteur fourni avec QGIS. Les images n'ont besoin de rien.
 
 ![Les vignettes des quatre pages](mode_emploi/02_pdf_ouvert.webp)
 
@@ -183,7 +184,7 @@ Le sommet attendu est entouré sur le plan. **Retour arrière** retire le dernie
 
 ![La fenêtre attend les sommets suivants](mode_emploi/16_polyligne_attente.webp)
 
-**4.** La ligne se ferme seule au dernier sommet. Le tableau affiche une ligne **L1** avec son écart moyen.
+**4.** La saisie se termine seule au dernier sommet. Le tableau affiche une ligne **L1** avec son écart moyen.
 
 ![Polyligne complète dans le tableau](mode_emploi/17_polyligne_faite.webp)
 
@@ -281,6 +282,8 @@ Bonne tolérance : le fond est net.
 
 CalePlan demande confirmation avant de remplacer un fichier qu'il n'a pas écrit.
 
+> ⚠️ **Donnez un nom différent à chaque plan.** `Plan.pdf` et `Plan.jpg` proposent le même nom, `Plan.tif`. Le second remplace alors le premier **sans question**, et sa couche disparaît du projet.
+
 ### Recaler
 
 Ajoutez, supprimez ou corrigez un repère, puis cliquez de nouveau **Caler**. La couche est **remplacée** : même place, même nom, même opacité. Pas de doublon.
@@ -326,6 +329,8 @@ Un DXF n'est **jamais déformé** : la transformation est toujours une similitud
 > ⚠️ Si seule la case **DXF** est cochée, **rien n'est ajouté au projet**, même avec ⑤ activé.
 
 Votre DXF d'origine n'est jamais écrasé. La transparence et l'opacité n'existent pas pour un DXF.
+
+Un objet que CalePlan ne sait pas transformer est **retiré** du DXF calé. Un objet non reconnu manque dans l'aperçu. Lisez le message de fin et le **Journal** : ils les comptent.
 
 ![Message de fin](mode_emploi/31_dxf_message.webp)
 
@@ -415,6 +420,13 @@ Les repères restent dessinés sur la carte tant que la fenêtre est ouverte.
 | « Ce PDF est protégé par un mot de passe » | Enregistrez une copie sans protection, ou une image de la page. |
 | « L'installation d'ezdxf a échoué » | Lancez la commande affichée dans l'**OSGeo4W Shell**. |
 | « Ce DXF ne contient aucun objet dessinable » | Le dessin est en présentation : placez-le dans l'espace objet. |
+| « Indiquez un nom de fichier de sortie » | Remplissez la case du nom, zone ④. |
+| « Cochez au moins une sortie » | DXF : cochez **DXF**, **GeoPackage**, ou les deux. |
+| « Points alignés : calage en similitude » | Simple avertissement. Ajoutez un point hors de la ligne pour corriger la déformation. |
+| « Lecture impossible » ou « Page introuvable » | Le fichier est abîmé ou a changé. Ouvrez-le ailleurs, puis réenregistrez-le. |
+| « Lecture du DXF impossible » | Réenregistrez le dessin en DXF depuis votre logiciel de dessin. |
+| « Conversion impossible vers ce SCR » | Le SCR choisi ne couvre pas la zone. Choisissez-en un autre. |
+| « couche TEMPORAIRE » | Cochez **Enregistrer le GeoTIFF**, puis **Caler** de nouveau. |
 | « Écriture impossible » | Le fichier est ouvert ailleurs, ou le dossier est protégé. Changez de nom ou de dossier. |
 | La couche a disparu à la réouverture du projet | Elle était temporaire. Recalez avec **Enregistrer le GeoTIFF** coché. |
 | Le plan n'est pas visible | Clic droit sur la couche → **Zoomer sur la couche**. Vérifiez l'ordre et la visibilité. |
