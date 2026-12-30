@@ -167,6 +167,23 @@ class Site:
         self.post(path, {"csrfmiddlewaretoken": token.group(1), "delete_confirm": "1"}, referer=path)
 
 
+def remove_same_version(version, user, password):
+    """Remplacement d'une version deja deposee sous le meme numero : le site refuse deux
+    fois le meme, on retire d'abord l'ancienne, seulement si elle n'est pas validee."""
+    site = Site()
+    state = site.approval(version)
+    if state is None:
+        return
+    if state != "no":
+        raise SystemExit("La version {0} est deja sur le site et validee (ou illisible) : "
+                         "elle n'est pas remplacee.".format(version))
+    site.login(user, password)
+    site.delete(version)
+    if site.approval(version) is not None:
+        raise SystemExit("La version {0} n'a pas pu etre retiree : rien n'est envoye.".format(version))
+    print("Ancienne {0} non validee retiree, elle va etre remplacee.".format(version))
+
+
 def clean_unapproved(current, user, password, dry_run=False):
     """Supprime les versions taguees plus anciennes que `current` et non validees."""
     site = Site()
@@ -250,6 +267,10 @@ def main():
         return 0
 
     user, password = credentials()
+    try:
+        remove_same_version(version, user, password)
+    except (RuntimeError, urllib.error.URLError, OSError) as error:
+        raise SystemExit("Remplacement impossible : {0}".format(_scrub(str(error), password)))
     print("Envoi sur plugins.qgis.org en tant que {0}...".format(user))
     try:
         result = upload(zip_path, user, password)

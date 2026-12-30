@@ -2,7 +2,7 @@
 
 # <img src="docs/logo-full.png" width="420" alt="CalePlan"/>
 
-**Cale un PDF (la page de votre choix), une image ou un DXF sur la carte QGIS : un clic sur le plan, un clic sur la carte, et le plan calé s'ajoute au projet.**
+**Cale un PDF (la page de votre choix), une image ou un DXF sur la carte QGIS : un clic sur le plan, un clic sur la carte, et le plan calé s'ajoute au projet. Un PDF vectoriel peut aussi donner des couches vecteur.**
 
 [![QGIS](https://img.shields.io/badge/QGIS-3.44%2B-green?logo=qgis&logoColor=white)](https://qgis.org)
 [![Version](https://img.shields.io/badge/version-2.0.0-blue)](metadata.txt)
@@ -44,6 +44,7 @@ Fini l'aller-retour entre le géoréférenceur, le choix de la page d'un PDF et 
 ### Fonctionnalités
 
 - **PDF multipage** : vignettes de toutes les pages, infobulle avec le format papier (A0 à A5 ou dimensions en mm), rendu en 100, 150, 200 ou 300 dpi (150 par défaut).
+- **PDF vectoriel** : traits, surfaces et textes repris en couches vecteur calées (GeoPackage), en plus ou à la place de l'image. Avec calques : un sous-groupe par calque ; sans calque : couches *Surfaces* et *Lignes*, une case par couleur. Vous choisissez les calques ou les couleurs ; les motifs de texture sont écartés par défaut. Les couches se restylent et se modifient comme les autres.
 - **Images** : JPG, PNG, TIFF, BMP, GIF, ou glisser-déposer d'un fichier dans la fenêtre.
 - **DXF** : calé par similitude, avec accrochage aux sommets du dessin (Maj pour s'en passer). Il est réécrit calé en DXF et / ou en GeoPackage, et ajouté au projet dans un groupe à son nom, avec un sous-groupe par calque.
 - **Deux clics par repère** : un sur l'image, puis le même point sur la carte QGIS. La fenêtre se masque le temps du clic (option) et Échap annule. Les coordonnées X/Y se corrigent aussi à la main dans le tableau.
@@ -61,6 +62,8 @@ Fini l'aller-retour entre le géoréférenceur, le choix de la page d'un PDF et 
 
 > **Recommandé** : [PyMuPDF](https://pymupdf.readthedocs.io/) (`pip install pymupdf` dans le Python de QGIS) pour lire les PDF : rapide et fiable. Licence AGPL, donc non embarqué dans le plugin.
 > **Sinon** : le pilote PDF de GDAL fourni avec QGIS est utilisé. Les images (JPG, PNG, TIFF…) n'ont besoin de rien.
+
+> **Pour les vecteurs d'un PDF** : PyMuPDF est nécessaire (licence AGPL, environ 20 Mo). Le plugin propose de l'installer dans votre profil QGIS.
 
 > **Pour un DXF** : la bibliothèque [ezdxf](https://ezdxf.mozman.at/) (licence MIT, environ 12 Mo) est nécessaire. Le plugin propose de l'installer au premier DXF ouvert ; après une mise à jour du plugin, il peut le proposer de nouveau.
 
@@ -107,7 +110,7 @@ Un plan d'exemple fictif est fourni : [`docs/exemple/plan_exemple.pdf`](docs/exe
 
    Une affine sur 3 points est exacte, donc sans contrôle : le mode automatique ne la choisit qu'à partir de 4 points.
 4. **Rendre une couleur transparente** (facultatif) : activer *Rendre transparent*, cliquer la pipette 💧 puis la couleur sur l'image (le fond blanc d'un scan, par exemple), régler la tolérance en regardant le damier.
-5. **Caler** : donner le nom du fichier (④) ; pour garder le GeoTIFF, cocher *Enregistrer le GeoTIFF* et choisir le dossier (décoché, il est écrit dans le dossier temporaire). Pour un DXF, choisir les sorties DXF et / ou GeoPackage. Ensuite, régler l'opacité, laisser *Ajouter au projet* activé (⑤), puis cliquer **Caler**. Pour recaler, ajouter ou déplacer un repère et cliquer de nouveau : l'image du projet est remplacée.
+5. **Caler** : donner le nom du fichier (④) ; pour garder le GeoTIFF, cocher *Enregistrer le GeoTIFF* et choisir le dossier (décoché, il est écrit dans le dossier temporaire). Pour un DXF, choisir les sorties DXF et / ou GeoPackage. Pour un PDF vectoriel, cocher **Vecteurs** et / ou **Image calée**, puis **Choisir…** pour le contenu. Ensuite, régler l'opacité, laisser *Ajouter au projet* activé (⑤), puis cliquer **Caler**. Pour recaler, ajouter ou déplacer un repère et cliquer de nouveau : l'image du projet est remplacée.
 
 Si la fenêtre cache la carte, laisser *Masquer au clic* activé (⑥) : elle disparaît le temps du clic sur la carte puis revient.
 
@@ -115,7 +118,8 @@ Si la fenêtre cache la carte, laisser *Masquer au clic* activé (⑥) : elle di
 
 - Un PDF protégé par mot de passe n'est pas lu.
 - Un DXF est calé par similitude uniquement (pas d'affine), pour ne pas déformer le dessin.
-- Un PDF est transformé en image : le vectoriel n'est pas conservé. Au-delà de 12 000 pixels de côté, la résolution du rendu est réduite automatiquement (pour un PDF, la ligne d'état indique la résolution réellement utilisée).
+- Vecteurs d'un PDF : essayés sur des PDF produits par QGIS uniquement, pas encore sur AutoCAD ou Covadis. Polices, gras et halos des textes ne sont pas reproduits. Sans calque, les lignes passent au-dessus des surfaces.
+- Image d'un PDF : au-delà de 12 000 pixels de côté, la résolution du rendu est réduite automatiquement (pour un PDF, la ligne d'état indique la résolution réellement utilisée).
 - Une seule couleur transparente à la fois, avec un seul critère d'écart (le plus grand écart sur les canaux rouge, vert et bleu).
 - Pas de transformation polynomiale, projective ou par « thin plate spline » : similitude et affine uniquement.
 
@@ -134,6 +138,7 @@ No more juggling between the georeferencer, picking a PDF page and adding the la
 ### Features
 
 - **Multi-page PDF**: thumbnails of every page, tooltip with the paper size (A0 to A5 or dimensions in mm), rendered at 100, 150, 200 or 300 dpi (150 by default).
+- **Vector PDF**: lines, polygons and texts become georeferenced vector layers (GeoPackage), with or instead of the image. With layers: one subgroup per layer; without: *Polygons* and *Lines* layers, one checkbox per colour. You pick the layers or colours; texture patterns are left out by default. Restyle and edit them like any layer.
 - **Images**: JPG, PNG, TIFF, BMP, GIF, or drag and drop a file into the window.
 - **DXF**: georeferenced with a similarity, snapping to the drawing vertices (hold Shift to disable). It is rewritten as a georeferenced DXF and / or GeoPackage and added to the project in a group named after it, with one subgroup per CAD layer.
 - **Two clicks per landmark**: one on the image, then the same point on the QGIS map. The window hides during the click (option) and Esc cancels. X/Y can also be edited by hand in the table.
@@ -151,6 +156,8 @@ No more juggling between the georeferencer, picking a PDF page and adding the la
 
 > **Recommended**: [PyMuPDF](https://pymupdf.readthedocs.io/) (`pip install pymupdf` in QGIS's Python) to read PDFs: fast and reliable. AGPL licence, so it is not bundled with the plugin.
 > **Otherwise**: the GDAL PDF driver shipped with QGIS is used. Images (JPG, PNG, TIFF…) need nothing extra.
+
+> **For the vectors of a PDF**: PyMuPDF is required (AGPL licence, about 20 MB). The plugin offers to install it in your QGIS profile.
 
 > **For a DXF**: the [ezdxf](https://ezdxf.mozman.at/) library (MIT licence, about 12 MB) is required. The plugin offers to install it when the first DXF is opened; after a plugin update it may offer it again.
 
@@ -183,7 +190,7 @@ A fictitious sample plan is provided: [`docs/exemple/plan_exemple.pdf`](docs/exe
 
    An affine on 3 points is exact, hence unchecked: Automatic mode only picks it from 4 points.
 4. **Make a colour transparent** (optional): switch on *Make transparent*, click the eyedropper 💧 then the colour on the image (a scan's white background, for instance), and tune the tolerance while watching the checkerboard.
-5. **Georeference**: set the file name (④); to keep the GeoTIFF, tick *Save the GeoTIFF* and choose the folder (when off, it is written to the temporary folder). For a DXF, choose the DXF and / or GeoPackage outputs. Then adjust the opacity, keep *Add to the project* on (⑤), then click **Georeference**. To redo it, add or move a landmark and click again: the project layer is replaced.
+5. **Georeference**: set the file name (④); to keep the GeoTIFF, tick *Save the GeoTIFF* and choose the folder (when off, it is written to the temporary folder). For a DXF, choose the DXF and / or GeoPackage outputs. For a vector PDF, tick **Vectors** and / or **Referenced image**, then **Choose…** for the content. Then adjust the opacity, keep *Add to the project* on (⑤), then click **Georeference**. To redo it, add or move a landmark and click again: the project layer is replaced.
 
 If the window covers the map, keep *Hide on click* on (⑥): it disappears for the click on the map, then comes back.
 
@@ -191,7 +198,8 @@ If the window covers the map, keep *Hide on click* on (⑥): it disappears for t
 
 - A password-protected PDF is not read.
 - A DXF is georeferenced with a similarity only (no affine), so the drawing is not distorted.
-- A PDF is turned into an image: vector data is not kept. Beyond 12,000 pixels on a side the render resolution is lowered automatically (for a PDF, the status line shows the resolution actually used).
+- PDF vectors: tried on PDFs made by QGIS only, not yet on AutoCAD or Covadis ones. Text fonts, bold and halos are not reproduced. Without layers, lines are drawn above polygons.
+- PDF image: beyond 12,000 pixels on a side the render resolution is lowered automatically (for a PDF, the status line shows the resolution actually used).
 - One transparent colour at a time, with a single distance criterion (the largest difference over the red, green and blue channels).
 - No polynomial, projective or thin-plate-spline transformation: similarity and affine only.
 
@@ -208,6 +216,7 @@ CalePlan abre un PDF de varias páginas (miniaturas, elección de la página) o 
 ### Funcionalidades
 
 - PDF de varias páginas con miniaturas y renderizado a 100, 150, 200 o 300 dpi; imágenes JPG, PNG, TIFF, BMP, GIF.
+- PDF vectorial: líneas, superficies y textos como capas vectoriales ajustadas (GeoPackage), ordenadas por capa o por color; contenido a elegir (PyMuPDF instalado bajo demanda).
 - DXF: semejanza, ajuste a los vértices, salida en DXF y / o GeoPackage, un subgrupo por capa CAD (biblioteca ezdxf instalada bajo demanda).
 - Polilíneas de calibración: los mismos vértices, en el mismo orden, en el plano y en el mapa.
 - Error por punto y error cuadrático medio; avisos para puntos alineados, idénticos o muy cercanos, efecto espejo y SRC geográfico.
@@ -234,6 +243,7 @@ O CalePlan abre um PDF com várias páginas (miniaturas, escolha da página) ou 
 ### Funcionalidades
 
 - PDF com várias páginas, miniaturas e renderização a 100, 150, 200 ou 300 dpi; imagens JPG, PNG, TIFF, BMP, GIF.
+- PDF vetorial: linhas, superfícies e textos como camadas vetoriais ajustadas (GeoPackage), ordenadas por camada ou por cor; conteúdo à escolha (PyMuPDF instalado a pedido).
 - DXF: semelhança, atração aos vértices, saída em DXF e / ou GeoPackage, um subgrupo por camada CAD (biblioteca ezdxf instalada a pedido).
 - Polilinhas de calibração: os mesmos vértices, na mesma ordem, na planta e no mapa.
 - Erro por ponto e erro quadrático médio; avisos para pontos alinhados, idênticos ou muito próximos, efeito espelho e SRC geográfico.
@@ -260,6 +270,7 @@ CalePlan öffnet ein mehrseitiges PDF (Vorschaubilder, Seitenwahl) oder ein Bild
 ### Funktionen
 
 - Mehrseitiges PDF mit Vorschaubildern und Rendering mit 100, 150, 200 oder 300 dpi; Bilder JPG, PNG, TIFF, BMP, GIF.
+- Vektor-PDF: Linien, Flächen und Texte als angepasste Vektorebenen (GeoPackage), nach Ebene oder Farbe sortiert, Inhalt wählbar (PyMuPDF wird bei Bedarf installiert).
 - DXF: Ähnlichkeit, Fang auf Stützpunkte, Ausgabe als DXF und / oder GeoPackage, eine Untergruppe pro CAD-Layer (ezdxf wird bei Bedarf installiert).
 - Passpolylinien: dieselben Stützpunkte in derselben Reihenfolge im Plan und in der Karte.
 - Fehler pro Punkt und mittlerer quadratischer Fehler; Warnungen bei kollinearen, identischen oder sehr nahen Punkten, Spiegelung und geographischem KBS.
@@ -279,7 +290,7 @@ CalePlan öffnet ein mehrseitiges PDF (Vorschaubilder, Seitenwahl) oder ein Bild
 
 Le plugin est découpé en trois couches :
 
-- `core/` : fonctions pures sans interface (lecture PDF et images, calcul du calage, écriture du GeoTIFF, couleur transparente). Elles se testent sans ouvrir de fenêtre.
+- `core/` : fonctions pures sans interface (lecture PDF et images, vecteurs des PDF, calcul du calage, écriture du GeoTIFF, couleur transparente). Elles se testent sans ouvrir de fenêtre.
 - `ui/` : fenêtre principale, visionneuse, outil de clic sur la carte, composants graphiques communs et fenêtre « À propos ».
 - `plugin.py`, `i18n.py` : branchement dans QGIS (barre d'outils, menu) et textes en 5 langues.
 
@@ -289,7 +300,7 @@ L'écriture du GeoTIFF se fait dans un fil séparé : l'interface reste libre pe
 
 | Version | Notes |
 |---------|-------|
-| **2.0.0** | QGIS 3.44 ou plus récent est requis — aucun changement du calage |
+| **2.0.0** | PDF vectoriel repris en couches vecteur (par calque ou par couleur) — QGIS 3.44 ou plus récent requis |
 | **1.2.1** | Mode d'emploi illustré, ouvert par un bouton de la fenêtre et de « À propos » |
 | **1.2.0** | Calage d'un DXF (sorties DXF et GeoPackage, un sous-groupe par calque) — polylignes de calage — repères visibles sur la carte — puce « Enregistrer le GeoTIFF », décochée par défaut |
 | **1.0.1** | Publication automatique par tag (workflow GitHub) — logo en tête du README — aucun changement de fonctionnement |

@@ -5,15 +5,21 @@ Moteurs PDF, dans l'ordre :
   2. pilote GDAL « PDF » (poppler / pdfium) fourni avec QGIS ;
   3. sinon, message d'erreur clair (RenderError 'no_pdf_backend').
 
+PyMuPDF n'est PAS sur entre fils : tout appel (ici et dans pdfvec) se fait sous MUPDF_LOCK.
+
 Le tout est protege par gdal.ExceptionMgr : on ne touche jamais au mode d'exceptions
 global de GDAL, qui est partage avec les autres extensions.
 """
 import contextlib
 import os
+import threading
 
 import numpy as np
 from osgeo import gdal
 
+from . import deps
+
+MUPDF_LOCK = threading.RLock()
 PDF_EXT = (".pdf",)
 IMAGE_EXT = (".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".gif")
 MAX_SIDE = 12000          # cote maximum (pixels) du rendu : au-dela, la resolution est reduite
@@ -49,6 +55,12 @@ def _gdal_exceptions():
 def _import_pymupdf():
     if _force_backend == "gdal":
         return None
+    with MUPDF_LOCK:
+        return _load_pymupdf()
+
+
+def _load_pymupdf():
+    deps.add_pdf_path()                     # installation a la demande, hors du dossier de l'extension
     try:
         import pymupdf
         return pymupdf
@@ -109,11 +121,12 @@ def page_count(path):
         return 1
     backend = pdf_backend()
     if backend == "pymupdf":
-        doc = _open_mupdf(path)
-        try:
-            return doc.page_count
-        finally:
-            doc.close()
+        with MUPDF_LOCK:
+            doc = _open_mupdf(path)
+            try:
+                return doc.page_count
+            finally:
+                doc.close()
     if backend == "gdal":
         with _gdal_exceptions():
             try:
@@ -134,12 +147,13 @@ def page_size_mm(path, page=0):
     try:
         backend = pdf_backend()
         if backend == "pymupdf":
-            doc = _open_mupdf(path)
-            try:
-                r = doc[page].rect
-                return r.width / 72.0 * 25.4, r.height / 72.0 * 25.4
-            finally:
-                doc.close()
+            with MUPDF_LOCK:
+                doc = _open_mupdf(path)
+                try:
+                    r = doc[page].rect
+                    return r.width / 72.0 * 25.4, r.height / 72.0 * 25.4
+                finally:
+                    doc.close()
         if backend == "gdal":
             with _gdal_exceptions():
                 ds = _gdal_open_page(path, page, 72)
@@ -152,22 +166,25 @@ def page_size_mm(path, page=0):
 def _render_pdf(path, page, dpi, max_side):
     backend = pdf_backend()
     if backend == "pymupdf":
-        mu = _import_pymupdf()
-        doc = _open_mupdf(path)
-        try:
-            if not 0 <= page < doc.page_count:
-                raise RenderError("bad_page", str(page + 1))
-            pg = doc[page]
-            r = pg.rect
-            scale = dpi / 72.0
-            longest = max(r.width, r.height) * scale
-            if longest > max_side:
-                scale *= max_side / longest
-            pix = pg.get_pixmap(matrix=mu.Matrix(scale, scale), colorspace=mu.csRGB, alpha=False)
-            arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3).copy()
-            return arr, scale * 72.0
-        finally:
-            doc.close()
+        with MUPDF_LOCK:
+            mu = _import_pymupdf()
+            doc = _open_mupdf(path)
+            pg = pix = None
+            try:
+                if not 0 <= page < doc.page_count:
+                    raise RenderError("bad_page", str(page + 1))
+                pg = doc[page]
+                r = pg.rect
+                scale = dpi / 72.0
+                longest = max(r.width, r.height) * scale
+                if longest > max_side:
+                    scale *= max_side / longest
+                pix = pg.get_pixmap(matrix=mu.Matrix(scale, scale), colorspace=mu.csRGB, alpha=False)
+                arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3).copy()
+                return arr, scale * 72.0
+            finally:
+                pg = pix = None           # liberes sous le verrou
+                doc.close()
     if backend == "gdal":
         with _gdal_exceptions():
             try:

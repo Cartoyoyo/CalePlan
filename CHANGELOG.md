@@ -2,9 +2,16 @@
 
 ## [2.0.0] - 2026-12-30
 
+### Added
+- **PDF vectoriel** : les traits, les surfaces et les textes d'un PDF sont repris en couches vecteur calées (GeoPackage), en plus ou à la place de l'image.
+  Avec calques : un sous-groupe par calque. Sans calque : couches Surfaces et Lignes classées par couleur. Choix des calques ou des couleurs à reprendre,
+  motifs de texture écartés par défaut, accrochage aux sommets pendant le calage. PyMuPDF (AGPL) est installé à la demande.
+- Vector PDF: lines, polygons and texts become georeferenced vector layers (GeoPackage), sorted by PDF layer or by colour, ready to restyle and edit.
+- Essayé sur des PDF produits par QGIS uniquement ; pas encore sur des PDF AutoCAD ou Covadis.
+
 ### Changed
-- CalePlan demande désormais **QGIS 3.44 ou plus récent** (3.28 auparavant). Le calage est inchangé.
-- QGIS 3.44 or later is now required (previously 3.28). Georeferencing itself is unchanged.
+- CalePlan demande désormais **QGIS 3.44 ou plus récent** (3.28 auparavant).
+- QGIS 3.44 or later is now required (previously 3.28).
 
 ## [1.2.1] - 2026-12-29
 

@@ -4,6 +4,7 @@ import os
 import re
 import tempfile
 import time
+from collections import OrderedDict
 
 from qgis.core import (QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsCsException, QgsPointXY,
                        QgsProject, QgsRasterLayer, QgsSettings)
@@ -11,25 +12,31 @@ from qgis.gui import QgsProjectionSelectionWidget, QgsRubberBand, QgsVertexMarke
 from qgis.PyQt.QtCore import QSize, Qt, QThread, QTimer, QUrl, pyqtSignal
 from qgis.PyQt.QtGui import QColor, QDesktopServices, QIcon, QPixmap
 from qgis.PyQt.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog,
-                                 QFileDialog, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
-                                 QListWidgetItem, QMessageBox, QProgressBar, QPushButton, QSlider,
+                                 QFileDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+                                 QListWidget, QListWidgetItem, QMessageBox, QProgressBar, QPushButton, QSlider,
                                  QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget)
 
 from .. import i18n
 from ..core import deps
 from ..core import dxfread as DX
 from ..core import dxfwrite as DW
+from ..core import pdfvec as PV
 from ..core import render as R
 from ..core import transparency as K
 from ..core import transform as T
 from ..core import writer as W
 from . import dxf_layers as DL
+from . import vec_layers as VL
 from .about import GUIDE_URL, AboutDialog
+from .content_dialog import ContentDialog
 from .map_tool import LineTool, NumberMarker, PickTool, line_geometry_type, set_line_geometry
 from .viewer import ImageView, array_to_qimage
 from .widgets import (ABOUT_BTN_CSS, COUNT_CSS, GO_CSS, GREEN, NOTICE_CSS, OptionCard, ToggleSwitch, section)
 
 DPI_CHOICES = (100, 150, 200, 300)
+VEC_KINDS = ("layers", "flat")
+VEC_KEEP = 4                      # lectures de vecteurs gardees en memoire (les plus recentes)
+VEC_BLOCKS = ("vec_go_wait", "vec_no_output", "vec_nothing")
 PAPERS = (("A0", 841, 1189), ("A1", 594, 841), ("A2", 420, 594), ("A3", 297, 420),
           ("A4", 210, 297), ("A5", 148, 210))
 _CRS_OPTION = getattr(QgsProjectionSelectionWidget, "CrsOption", None)
@@ -135,6 +142,88 @@ class InstallWorker(QThread):
         self.done.emit(bool(ok), out)
 
 
+class VecWorker(QThread):
+    """Reconnait puis lit les vecteurs d'une page PDF hors du fil de l'interface (aucun objet Qt / QGIS
+    dans core/pdfvec). Chaque signal porte le fil : un resultat perime est ignore par la fenetre."""
+    detected = pyqtSignal(object, str)
+    progressed = pyqtSignal(object, int)
+    succeeded = pyqtSignal(object, object)
+    failed = pyqtSignal(object, str, str)
+
+    def __init__(self, path, page, vid, parent=None):
+        super().__init__(parent)
+        self._path, self._page, self.vid = path, page, vid
+        self._last = -1
+
+    def _tick(self, frac):
+        pct = int(frac * 100)
+        if pct != self._last:
+            self._last = pct
+            self.progressed.emit(self, pct)
+
+    def run(self):
+        try:
+            kind = PV.detect(self._path, self._page)
+            if self.isInterruptionRequested():
+                return
+            self.detected.emit(self, kind)
+            if kind not in VEC_KINDS:
+                return
+            data = PV.extract(self._path, self._page, progress=self._tick, cancelled=self.isInterruptionRequested)
+        except PV.PdfVecError as exc:
+            self.failed.emit(self, exc.code, str(exc.detail or ""))
+            return
+        except Exception as exc:        # PDF abime / memoire : le detail est montre dans le bandeau
+            self.failed.emit(self, "open_failed", "%s: %s" % (type(exc).__name__, exc))
+            return
+        self.succeeded.emit(self, data)
+
+
+class VecWriteWorker(QThread):
+    """Ecrit l'image calee (GeoTIFF) puis les vecteurs (GeoPackage) hors du fil de l'interface."""
+    progressed = pyqtSignal(str, int)         # etape ("tif" | "vec"), pour cent de l'etape
+    succeeded = pyqtSignal(dict)
+    failed = pyqtSignal(str)
+
+    def __init__(self, data, tmp_gpkg, crs_wkt, matrix, choice, image=None, parent=None):
+        """`image` : (tableau, geotransform, fichier temporaire, couleur transparente) ou None."""
+        super().__init__(parent)
+        self._args = (data, tmp_gpkg, crs_wkt, matrix, dict(choice), image)
+        self._last = ("", -1)
+
+    def _emit(self, stage, frac):
+        pct = int(frac * 100)
+        if (stage, pct) != self._last:
+            self._last = (stage, pct)
+            self.progressed.emit(stage, pct)
+
+    def run(self):
+        data, tmp_gpkg, wkt, matrix, choice, image = self._args
+        try:
+            warped = False
+            if image is not None:
+                arr, gt, tmp_tif, key = image
+                if key is not None:
+                    arr = K.apply_color_key(arr, key[0], key[1])
+                warped = W.write_geotiff(arr, gt, wkt, tmp_tif, progress=lambda f: self._emit("tif", f))
+            tables = PV.write_gpkg(data, tmp_gpkg, wkt, matrix, keys=choice["keys"], textures=choice["textures"],
+                                   texts=choice["texts"], progress=lambda f: self._emit("vec", f),
+                                   cancelled=self.isInterruptionRequested)
+        except Exception as exc:        # pdfvec / GDAL / disque : le detail est affiche a l'utilisateur
+            self.failed.emit("%s: %s" % (type(exc).__name__, exc))
+            return
+        self.succeeded.emit({"tables": tables, "warped": bool(warped)})
+
+
+class PdfInstallWorker(QThread):
+    """Installe PyMuPDF (pip) hors du fil de l'interface."""
+    done = pyqtSignal(bool, str)
+
+    def run(self):
+        ok, out = deps.install_pdf()
+        self.done.emit(bool(ok), out)
+
+
 def _sanitize(name):
     return re.sub(r'[\\/*?:"<>|]', "_", name).strip()
 
@@ -182,7 +271,17 @@ class CalePlanDialog(QDialog):
         self._saving = True           # GeoTIFF enregistre dans le dossier choisi (sinon : dossier temporaire)
         self._installer = None
         self._loader = None           # lecture du DXF en cours (LoadWorker)
-        self._builder = None          # creation des couches du DXF en cours (dxf_layers.Builder)
+        self._builder = None          # creation des couches en cours (dxf_layers ou vec_layers)
+        # Vecteurs d'un PDF : attributs a part (self.dxf sert de drapeau de mode pour le DXF)
+        self._vec_vid = None          # (fichier, page, date) de la page PDF affichee
+        self._vec_cache = OrderedDict()   # vid -> {state, kind, data, pct, detail}
+        self._vec_choices = {}        # (fichier, page) -> {keys, textures, texts}
+        self._vec_worker = None       # lecture en cours pour la page affichee
+        self._vec_workers = set()     # tous les fils de lecture encore vivants (annules compris)
+        self._vec_missing = False     # PyMuPDF absent
+        self._written_vec = set()     # GeoPackages de vecteurs PDF ecrits par cette fenetre
+        self._swapping = False        # remplacement des fichiers vecteurs en cours
+        self._closed = False          # plugin decharge
         self._plan = {}               # etape -> (debut, largeur) en pour cent de la barre
         self._written = set()         # fichiers ecrits par cette fenetre (remplacables sans question)
         self._outputs = {}            # (source, page) -> dernier GeoTIFF ecrit
@@ -314,6 +413,25 @@ class CalePlanDialog(QDialog):
             key.addWidget(w_)
         key.addStretch(1)
         box2.addLayout(key)
+        self.vec_bar = QFrame()                     # etat des vecteurs d'un PDF
+        self.vec_bar.setObjectName("vecbar")
+        vrow = QHBoxLayout(self.vec_bar)
+        vrow.setContentsMargins(6, 2, 4, 2)
+        vrow.setSpacing(6)
+        self.lbl_vec = QLabel()
+        self.lbl_vec.setWordWrap(True)
+        vrow.addWidget(self.lbl_vec, 1)
+        self.prg_vec = QProgressBar()
+        self.prg_vec.setRange(0, 100)
+        self.prg_vec.setFixedSize(110, 14)
+        self.prg_vec.setTextVisible(False)
+        vrow.addWidget(self.prg_vec)
+        self.btn_vec_install = QPushButton()
+        self.btn_vec_install.setAutoDefault(False)
+        self.btn_vec_install.clicked.connect(self._install_pdf)
+        vrow.addWidget(self.btn_vec_install)
+        self.vec_bar.setVisible(False)
+        box2.addWidget(self.vec_bar)
         self._paint_swatch()
         self.sw_key.toggled.connect(lambda _v: self._key_changed())
         self.btn_swatch.clicked.connect(self._choose_key_color)
@@ -384,7 +502,8 @@ class CalePlanDialog(QDialog):
             hh.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
             self.tbl.setColumnWidth(c, w)
         self.tbl.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.tbl.setFixedHeight(108)
+        self.tbl.setMinimumHeight(48)               # fenetre basse : le tableau se reduit (il defile),
+        self.tbl.setMaximumHeight(108)              # au lieu de passer sous les boutons
         self.tbl.itemChanged.connect(self._on_item_changed)
         box3.addWidget(self.tbl)
         rowb = QHBoxLayout()
@@ -465,6 +584,36 @@ class CalePlanDialog(QDialog):
         what.addStretch(1)
         g.addWidget(self.lbl_out_what, 3, 0)
         g.addLayout(what, 3, 1, 1, 2)
+        # PDF vectoriel : sorties et contenu (lignes visibles seulement pour lui)
+        self.lbl_vec_what = QLabel()
+        self.chk_vec = QCheckBox()
+        self.chk_img = QCheckBox()
+        self.chk_vec.setChecked(str(self.settings.value("CalePlan/out_vec", "true")).lower() == "true")
+        self.chk_img.setChecked(str(self.settings.value("CalePlan/out_img", "true")).lower() == "true")
+        for chk, key in ((self.chk_vec, "CalePlan/out_vec"), (self.chk_img, "CalePlan/out_img")):
+            chk.toggled.connect(lambda v, k=key: (self.settings.setValue(k, bool(v)), self._refresh()))
+        outs = QHBoxLayout()
+        outs.setSpacing(12)
+        outs.addWidget(self.chk_vec)
+        outs.addWidget(self.chk_img)
+        outs.addStretch(1)
+        g.addWidget(self.lbl_vec_what, 4, 0)
+        g.addLayout(outs, 4, 1, 1, 2)
+        self.lbl_vec_content = QLabel()
+        self.lbl_vec_count = QLabel()
+        self.btn_content = QPushButton()
+        self.btn_content.setAutoDefault(False)
+        self.btn_content.setFixedHeight(22)
+        self.btn_content.clicked.connect(self._choose_content)
+        content = QHBoxLayout()
+        content.addWidget(self.lbl_vec_count, 1)
+        content.addWidget(self.btn_content)
+        g.addWidget(self.lbl_vec_content, 5, 0)
+        g.addLayout(content, 5, 1, 1, 2)
+        self._vec_rows = [self.lbl_vec_what, self.chk_vec, self.chk_img, self.lbl_vec_content,
+                          self.lbl_vec_count, self.btn_content]
+        for w_ in self._vec_rows:
+            w_.setVisible(False)
         self._img_only = [self.lbl_out_opacity, self.sld_opacity, self.sw_key, self.lbl_key, self.btn_swatch,
                           self.btn_pick, self.lbl_tol, self.sld_tol, self.lbl_tol_val]
         self._dxf_only = [self.lbl_out_what, self.chk_out_dxf, self.chk_out_gpkg]
@@ -474,6 +623,7 @@ class CalePlanDialog(QDialog):
         # ⑤ ⑥ options a interrupteur
         self.card_add = OptionCard(5, "🗺")
         self.card_hide = OptionCard(6, "🖱")
+        self._tight = ((right, 4, 2), (box3, 5, 3), (box4, 5, 3), (g, g.verticalSpacing(), 2))
         self.chk_add = self.card_add.switch
         self.chk_hide = self.card_hide.switch
         self.chk_add.setChecked(True)
@@ -491,6 +641,7 @@ class CalePlanDialog(QDialog):
         self.lbl_recap.setStyleSheet("#recap{border:1px solid #c9c9c9;border-radius:3px;padding:5px 8px;}")
         root.addWidget(self.lbl_recap)
         self.lbl_status = QLabel()
+        self.lbl_status.setWordWrap(True)         # un bilan long ne doit pas elargir la fenetre
         root.addWidget(self.lbl_status)
         bottom = QHBoxLayout()
         bottom.setSpacing(6)
@@ -572,8 +723,12 @@ class CalePlanDialog(QDialog):
         self.lbl_out_crs.setText(t("out_crs"))
         self.lbl_out_crs.setToolTip(t("crs_tip"))
         self.crs_widget.setToolTip(t("crs_tip"))
-        self.card_add.set_texts(t("card_add_title"), t("card_add_on"), t("card_add_off"),
-                                t("chip_on"), t("chip_off"))
+        self.lbl_vec_what.setText(t("out_what"))
+        self.chk_vec.setText(t("vec_cb"))
+        self.chk_img.setText(t("vec_img_cb"))
+        self.lbl_vec_content.setText(t("vec_content"))
+        self.btn_content.setText(t("vec_choose"))
+        self.btn_vec_install.setText(t("vec_install_btn"))
         self.card_hide.set_texts(t("card_hide_title"), t("card_hide_on"), t("card_hide_off"),
                                  t("chip_on"), t("chip_off"))
         self.btn_go.setText(t("btn_go"))
@@ -608,13 +763,19 @@ class CalePlanDialog(QDialog):
 
     def _save_toggled(self, _v=None):
         """Sans enregistrement, le dossier de sortie ne sert plus : le GeoTIFF part dans le dossier temporaire."""
-        keep = self.chk_save.isChecked() or self.dxf is not None
-        self.edt_folder.setEnabled(keep)
-        self.btn_folder.setEnabled(keep)
-        self.lbl_out_folder.setEnabled(keep)
+        self._folder_state()
         self.settings.setValue("CalePlan/save_tif", bool(self.chk_save.isChecked()))
         if getattr(self, "lbl_recap", None) is not None:
             self._update_recap()
+
+    def _folder_state(self):
+        """Le dossier sert au GeoTIFF enregistre, au DXF et au GeoPackage des vecteurs d'un PDF."""
+        vec = self._want_vec()
+        keep = self.chk_save.isChecked() or self.dxf is not None or vec
+        self.edt_folder.setEnabled(keep)
+        self.btn_folder.setEnabled(keep)
+        self.lbl_out_folder.setEnabled(keep)
+        self.lbl_out_name.setText(i18n.tr("out_name_dxf" if self.dxf is not None or vec else "out_name"))
 
     @staticmethod
     def _temp_folder():
@@ -676,12 +837,16 @@ class CalePlanDialog(QDialog):
         if R.is_dxf(path):
             self._open_dxf(path)
             return
+        self._vec_cancel()
+        for vid in [v for v, e in self._vec_cache.items() if e["state"] == "error"]:
+            del self._vec_cache[vid]                   # rouvrir un fichier redonne sa chance a la lecture
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             n = R.page_count(path)
         except R.RenderError as exc:
             QApplication.restoreOverrideCursor()
             self._error_box(exc)
+            self._vec_sync()
             return
         QApplication.restoreOverrideCursor()
         self.dxf = None
@@ -811,7 +976,7 @@ class CalePlanDialog(QDialog):
         """Vignettes une par une (la fenetre reste reactive pendant le remplissage)."""
         if not self._thumb_todo or not self.path or self.dxf is not None:
             return
-        if self._busy:                              # pas de rendu pendant l'ecriture
+        if self._busy or self._vec_workers:         # pas de rendu pendant l'ecriture ni la lecture des vecteurs
             QTimer.singleShot(300, self._next_thumb)
             return
         i = self._thumb_todo.pop(0)
@@ -834,6 +999,7 @@ class CalePlanDialog(QDialog):
         if self._busy:
             return
         self._cancel_pending()
+        self._vec_cancel()                          # la lecture de la page quittee est abandonnee
         self.page = row
         self._load_page()
 
@@ -910,6 +1076,7 @@ class CalePlanDialog(QDialog):
         else:
             self.lbl_status.setText(i18n.tr("status_loaded", n=self.page + 1, w=w, h=h, dpi=extra))
         self.log("ℹ " + self.lbl_status.text())
+        self._vec_sync()
         self._refresh()
 
     # ================================================================= points
@@ -944,11 +1111,20 @@ class CalePlanDialog(QDialog):
         self._update_hint()
 
     def _snap_plan(self, fx, fy):
-        """(fx, fy, accroche) : sur un DXF, le point est ramene au sommet du dessin le plus proche (10 pixels
-        d'ecran) sauf Maj enfoncee ; precision du vecteur plutot que du pixel."""
-        if self.dxf is None or self.arr is None or (QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier):
+        """(fx, fy, accroche) : sur un DXF ou un PDF vectoriel lu, le point est ramene au sommet du dessin le
+        plus proche (10 pixels d'ecran) sauf Maj enfoncee ; precision du vecteur plutot que du pixel."""
+        if self.arr is None or (QApplication.keyboardModifiers() & Qt.KeyboardModifier.ShiftModifier):
             return fx, fy, False
         h, w = self.arr.shape[:2]
+        if self.dxf is None:
+            data = self._vec_data()
+            if data is None:
+                return fx, fy, False
+            radius = 10.0 / max(self.view.transform().m11(), 1e-6) * data.width_pt / w     # en points de page
+            hit = data.snap(fx * data.width_pt, fy * data.height_pt, radius)
+            if hit is None:
+                return fx, fy, False
+            return hit[0] / data.width_pt, hit[1] / data.height_pt, True
         hit = DX.snap(self.dxf, fx * w, fy * h, 10.0 / max(self.view.transform().m11(), 1e-6))
         if hit is None:
             return fx, fy, False
@@ -1322,14 +1498,31 @@ class CalePlanDialog(QDialog):
             self.chip_points.setText(i18n.tr("chip_points_lines", n=len(self._complete_points()), l=n_lines))
         else:
             self.chip_points.setText(i18n.tr("chip_points", n=len(self._complete_points())))
+        self._vec_ui()
         self._update_recap()
-        ok = self.fit is not None and not self._any_pending() and not self._busy
-        if self.dxf is not None and not (self.chk_out_dxf.isChecked() or self.chk_out_gpkg.isChecked()):
-            ok = False
-        self.btn_go.setEnabled(bool(ok))
+        self._update_go()
         self.btn_undo.setEnabled(bool(pts) or bool(self._lines() if self.path else []) or bool(self._draft))
         if self.lst_pages.count() and 0 <= self.page < self.lst_pages.count():
             self.lst_pages.item(self.page).setText(self._page_text(self.page))
+
+    def _update_go(self):
+        ok = self.fit is not None and not self._any_pending() and not self._busy
+        if self.dxf is not None and not (self.chk_out_dxf.isChecked() or self.chk_out_gpkg.isChecked()):
+            ok = False
+        blocked = ""                                    # raison propre aux vecteurs d'un PDF
+        if ok and self._vec_state() in ("detect", "read") and self.chk_vec.isChecked():
+            blocked = "vec_go_wait"                     # jamais de calage qui oublierait les vecteurs
+        elif ok and self._vec_mode():
+            if not (self.chk_vec.isChecked() or self.chk_img.isChecked()):
+                blocked = "vec_no_output"
+            elif self.chk_vec.isChecked() and self._vec_choice()["keys"] == set():
+                blocked = "vec_nothing"
+        self.btn_go.setEnabled(bool(ok) and not blocked)
+        self.btn_go.setToolTip(i18n.tr(blocked) if blocked else "")
+        if blocked:
+            self.lbl_status.setText(i18n.tr(blocked))
+        elif self.lbl_status.text() in [i18n.tr(k) for k in VEC_BLOCKS]:
+            self.lbl_status.setText(i18n.tr("status_ready"))
 
     def _complete_points(self):
         return [p for p in (self._pts() if self.path else []) if p["X"] is not None and p["Y"] is not None]
@@ -1496,7 +1689,8 @@ class CalePlanDialog(QDialog):
             txt = i18n.tr("hint_pending", n=len(self._pts()))
             self.lbl_status.setText(i18n.tr("status_waiting_map"))
         elif n == 0:
-            txt = i18n.tr("hint_dxf" if self.dxf is not None else "hint_none")
+            txt = i18n.tr("hint_dxf" if self.dxf is not None
+                          else "hint_vec" if self._vec_data() is not None else "hint_none")
         elif n == 1:
             txt = i18n.tr("hint_one")
         else:
@@ -1552,13 +1746,19 @@ class CalePlanDialog(QDialog):
                 px = ("%.3f" % self.fit["info"]["pixel_x"]).rstrip("0").rstrip(".")
                 parts.append(i18n.tr("fit_pixel", px=px, rot="%.1f" % self.fit["info"]["rotation"]))
         parts.append(self.out_crs.authid() or self.out_crs.description())
-        if self.sw_key.isChecked() and self.dxf is None:
+        vec, img = self._want_vec(), self._want_img()
+        if vec:
+            parts.append(i18n.tr("recap_vec", content=self._vec_count_text()))
+        if self.sw_key.isChecked() and self.dxf is None and img:
             parts.append(i18n.tr("recap_key", color=self._key_color.name().upper(), tol=self.sld_tol.value()))
         if self.chk_add.isChecked():
             parts.append("<b style=\"color:%s\">%s</b>" % (GREEN, i18n.tr("recap_added")))
-        if self.dxf is None and not self.chk_save.isChecked():
+        if self.dxf is None and img and not self.chk_save.isChecked():
             parts.append(i18n.tr("recap_temp"))
         name = self.edt_name.text().strip()
+        if vec and self._out_stem():
+            stem = self._out_stem()
+            name = stem + ".gpkg" + (" + %s.tif" % stem if img else "")
         text = " · ".join(parts)
         if name:
             text += " → <b>%s</b>" % name
@@ -1570,6 +1770,14 @@ class CalePlanDialog(QDialog):
             return
         if self.dxf is not None:
             self._go_dxf()
+            return
+        if self._vec_state() in ("detect", "read") and self.chk_vec.isChecked():
+            return
+        if self._want_vec():
+            if self._vec_data() is not None:
+                self._go_vec()
+            return
+        if not self._want_img():
             return
         name = _sanitize(self.edt_name.text())
         if not name:
@@ -1604,6 +1812,541 @@ class CalePlanDialog(QDialog):
         self._worker = worker
         worker.start()
 
+    # ================================================================ vecteurs d'un PDF
+    def _vec_id(self):
+        if not self.path or self.dxf is not None or not R.is_pdf(self.path):
+            return None
+        try:
+            stamp = os.path.getmtime(self.path)
+        except OSError:
+            stamp = 0
+        return (self._norm(self.path), self.page, stamp)
+
+    def _vec_entry(self):
+        """Lecture de la page AFFICHEE (None pour une image, un DXF, ou rien de lu)."""
+        vid = self._vec_vid
+        if vid is None or self.dxf is not None or not self.path or vid[:2] != (self._norm(self.path), self.page):
+            return None
+        return self._vec_cache.get(vid)
+
+    def _vec_state(self):
+        """"" (pas un PDF), "need" (PyMuPDF absent), "detect", "read", "ready", "image", "none", "error"."""
+        entry = self._vec_entry()
+        if entry is not None:
+            return entry["state"]
+        if self._vec_missing and self.dxf is None and self.path and R.is_pdf(self.path):
+            return "need"
+        return ""
+
+    def _vec_mode(self):
+        """La page est un PDF vectoriel (lu ou en cours de lecture)."""
+        return self._vec_state() in ("read", "ready")
+
+    def _vec_data(self):
+        entry = self._vec_entry()
+        return entry["data"] if entry is not None and entry["state"] == "ready" else None
+
+    def _want_vec(self):
+        return self._vec_mode() and self.chk_vec.isChecked()
+
+    def _want_img(self):
+        return not self._vec_mode() or self.chk_img.isChecked()
+
+    def _vec_choice(self):
+        vid = self._vec_vid
+        default = {"keys": None, "textures": False, "texts": True}
+        return self._vec_choices.get(vid[:2], default) if vid else default
+
+    def _vec_sync(self):
+        """Met la lecture des vecteurs en accord avec la page affichee (sans rien relire de deja lu)."""
+        vid = self._vec_id()
+        if self._vec_worker is not None and self._vec_worker.vid != vid:
+            self._vec_cancel()
+        self._vec_vid = vid
+        self._vec_missing = False
+        if vid is not None:
+            if vid in self._vec_cache:
+                self._vec_cache.move_to_end(vid)
+            elif deps.missing_pdf():
+                self._vec_missing = True
+            else:
+                self._vec_start(vid)
+        self._vec_ui()
+
+    def _vec_start(self, vid):
+        self._vec_cache[vid] = {"state": "detect", "kind": "", "data": None, "pct": 0, "detail": ""}
+        worker = VecWorker(self.path, self.page, vid, self)
+        worker.detected.connect(self._vec_detected)
+        worker.progressed.connect(self._vec_progress)
+        worker.succeeded.connect(self._vec_read)
+        worker.failed.connect(self._vec_read_failed)
+        worker.finished.connect(lambda w=worker: self._vec_finished(w))
+        self._vec_workers.add(worker)
+        self._vec_worker = worker
+        worker.start()
+
+    def _vec_cancel(self):
+        """Abandonne la lecture en cours : le fil s'arrete de lui-meme, son resultat sera ignore."""
+        worker = self._vec_worker
+        if worker is None:
+            return
+        self._vec_worker = None
+        worker.requestInterruption()
+        entry = self._vec_cache.get(worker.vid)
+        if entry is not None and entry["state"] in ("detect", "read"):
+            del self._vec_cache[worker.vid]
+
+    def _vec_changed(self):
+        """Apres un signal de lecture : sans toucher au tableau des points (une saisie peut etre en cours)."""
+        self._vec_ui()
+        self._update_hint()
+        self._update_recap()
+        self._update_go()
+
+    def _vec_detected(self, worker, kind):
+        if worker is not self._vec_worker:
+            return
+        entry = self._vec_cache[worker.vid]
+        entry["kind"] = kind
+        entry["state"] = "read" if kind in VEC_KINDS else ("image" if kind == "image" else "none")
+        if entry["state"] != "read":
+            self._vec_worker = None
+        self._vec_changed()
+
+    def _vec_progress(self, worker, pct):
+        if worker is not self._vec_worker:
+            return
+        self._vec_cache[worker.vid]["pct"] = pct
+        if self._vec_state() == "read":                 # un signal par pour cent : le bandeau seul
+            self.lbl_vec.setText(i18n.tr("vec_state_read", pct=pct))
+            self.prg_vec.setValue(pct)
+
+    def _vec_read(self, worker, data):
+        if worker is not self._vec_worker:
+            return
+        self._vec_worker = None
+        self._vec_cache[worker.vid].update(state="ready", kind=data.kind, data=data, pct=100)
+        ready = [v for v, e in self._vec_cache.items() if e["state"] == "ready" and v != worker.vid]
+        for vid in ready[:max(0, len(ready) - (VEC_KEEP - 1))]:
+            del self._vec_cache[vid]                    # memoire : on ne garde que les dernieres pages lues
+        self._vec_changed()
+        self.log("ℹ " + self.lbl_vec.text())
+
+    def _vec_read_failed(self, worker, code, detail):
+        if worker is not self._vec_worker:
+            return
+        self._vec_worker = None
+        if code == "cancelled":
+            self._vec_cache.pop(worker.vid, None)
+        elif code == "no_pymupdf":
+            self._vec_cache.pop(worker.vid, None)
+            self._vec_missing = True
+        else:
+            self._vec_cache[worker.vid].update(state="error", detail=detail or code)
+            self.log(i18n.tr("log_error", detail=i18n.tr("vec_state_error", detail=detail or code)))
+        self._vec_changed()
+
+    def _vec_finished(self, worker):
+        self._vec_workers.discard(worker)
+        if worker is self._vec_worker:                   # fil arrete sans resultat
+            self._vec_cancel()
+            self._vec_changed()
+        worker.deleteLater()
+
+    def _vec_count_text(self):
+        data = self._vec_data()
+        if data is None:
+            return "…"
+        base = "vec_count_colors" if data.kind == "flat" else "vec_count_layers"
+        keys = self._vec_choice()["keys"]
+        if keys is None:
+            return i18n.tr(base, n=len(data.groups))
+        return i18n.tr(base + "_part", k=len([g for g in data.groups if g.key in keys]), n=len(data.groups))
+
+    def _vec_ui(self):
+        """Bandeau, lignes « Produire / Contenu » et options de l'image, selon l'etat des vecteurs."""
+        state, entry, t = self._vec_state(), self._vec_entry(), i18n.tr
+        self.vec_bar.setVisible(bool(state))
+        if state:
+            if state == "ready":
+                data = entry["data"]
+                text = t("vec_state_flat" if data.kind == "flat" else "vec_state_layers", n=len(data.groups))
+            elif state == "read":
+                text = t("vec_state_read", pct=entry["pct"])
+                self.prg_vec.setValue(entry["pct"])
+            elif state == "detect":
+                text = t("vec_state_detect")
+            elif state == "need":
+                text = t("vec_need")
+            elif state == "error":
+                text = t("vec_state_error", detail=entry["detail"][:200])
+            else:
+                text = t("vec_state_image" if state == "image" else "vec_state_none")
+            self.lbl_vec.setText(text)
+            warn = state in ("need", "error")
+            self.vec_bar.setStyleSheet("#vecbar{border-radius:4px;border:1px solid %s;background:%s;}"
+                                       "#vecbar QLabel{color:%s;}"
+                                       % (("#E0A040", "#FFF4E5", "#6B4200") if warn
+                                          else ("#9cc7ec", "#eef6fd", "#1d3b55")))
+        self.prg_vec.setVisible(state == "read")
+        self.btn_vec_install.setVisible(state == "need")
+        self.btn_vec_install.setEnabled(not self._busy)
+        vec = self._vec_mode()
+        for w in self._vec_rows:
+            w.setVisible(vec)
+        self.lbl_vec_count.setText(self._vec_count_text() if vec else "")
+        self.btn_content.setEnabled(state == "ready" and not self._busy and self.chk_vec.isChecked())
+        self.chk_vec.setEnabled(not self._busy)
+        self.chk_img.setEnabled(not self._busy)
+        img = self._want_img()
+        for w in (self.lbl_out_opacity, self.sld_opacity, self.chk_save, self.sw_key, self.lbl_key,
+                  self.btn_swatch, self.btn_pick, self.lbl_tol, self.sld_tol, self.lbl_tol_val):
+            w.setEnabled(img)
+        self._folder_state()
+        on, off = ("vec_card_add_on", "vec_card_add_off") if vec else ("card_add_on", "card_add_off")
+        self.card_add.set_texts(t("card_add_title"), t(on), t(off), t("chip_on"), t("chip_off"))
+        self._compact(vec)
+
+    def _compact(self, on):
+        """Deux lignes de plus en section 4 : on resserre la colonne de droite pour tenir en 940 x 600, et
+        les explications des options passent en bulle d'aide."""
+        for layout, normal, tight in self._tight:
+            if layout is self._tight[-1][0]:
+                layout.setVerticalSpacing(tight if on else normal)
+            else:
+                layout.setSpacing(tight if on else normal)
+        for card in (self.card_add, self.card_hide):
+            card.msg.setVisible(not on)
+            card.setToolTip(card.msg.text() if on else "")
+            card.layout().setContentsMargins(10, 1 if on else 4, 10, 1 if on else 4)
+
+    def _choose_content(self):
+        data = self._vec_data()
+        if data is None:
+            return
+        choice = self._vec_choice()
+        dlg = ContentDialog(data, choice["keys"], choice["textures"], choice["texts"], self)
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            keys, textures, texts = dlg.choice()
+            self._vec_choices[self._vec_vid[:2]] = {"keys": keys, "textures": textures, "texts": texts}
+            self._refresh()
+        dlg.deleteLater()
+
+    # -------------------------------------------------------------- installation PyMuPDF
+    def _install_pdf(self):
+        if self._busy:
+            return
+        ans = QMessageBox.question(self, i18n.tr("err_title"), i18n.tr("vec_install_text"))
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        self._set_busy(True)
+        self.lbl_status.setText(i18n.tr("vec_installing"))
+        worker = PdfInstallWorker(self)
+        worker.done.connect(self._pdf_install_done)
+        worker.finished.connect(worker.deleteLater)
+        self._installer = worker
+        worker.start()
+
+    def _pdf_install_done(self, ok, out):
+        self._installer = None
+        self._set_busy(False)
+        self.log("ℹ " + (out[-400:] if out else ""))
+        if ok and not deps.missing_pdf():
+            self._load_page()               # l'image affichee venait de GDAL : meme moteur que les vecteurs
+            self.lbl_status.setText(i18n.tr("vec_install_ok"))
+            return
+        self.lbl_status.setText(i18n.tr("status_ready"))
+        box = QMessageBox(QMessageBox.Icon.Critical, i18n.tr("err_title"),
+                          i18n.tr("vec_install_fail", cmd=deps.manual_command_pdf()),
+                          QMessageBox.StandardButton.Ok, self)
+        box.setDetailedText(out)
+        box.exec()
+
+    # ------------------------------------------------------------- calage d'un PDF vectoriel
+    def _out_stem(self):
+        name = _sanitize(self.edt_name.text())
+        base, ext = os.path.splitext(name)
+        return base if ext.lower() in (".tif", ".tiff", ".gpkg") else name
+
+    def _go_vec(self):
+        data, choice = self._vec_data(), self._vec_choice()
+        stem = self._out_stem()
+        if not stem:
+            QMessageBox.warning(self, i18n.tr("err_title"), i18n.tr("err_no_name"))
+            return
+        self._saving = self.chk_save.isChecked()
+        folder = self.edt_folder.text().strip() or self._default_folder()
+        out_gpkg = os.path.join(folder, stem + ".gpkg")     # toujours dans le dossier choisi
+        out_tif = None
+        if self.chk_img.isChecked():
+            out_tif = os.path.join(folder if self._saving else self._temp_folder(), stem + ".tif")
+        # Un fichier qui n'est pas a nous n'est jamais ecrase sans demander.
+        project = QgsProject.instance()
+        foreign = []
+        ours = (self._norm(out_gpkg) in self._written_vec
+                or bool(VL.find_groups(project, out_gpkg, "", self._norm)))
+        if os.path.exists(out_gpkg) and not ours:
+            foreign.append(out_gpkg)
+        if out_tif and self._saving and os.path.exists(out_tif) and not (
+                self._norm(out_tif) in self._written or self._layers_for(out_tif)):
+            foreign.append(out_tif)
+        for path in foreign:
+            ans = QMessageBox.question(self, i18n.tr("err_title"),
+                                       i18n.tr("confirm_overwrite", name=os.path.basename(path)))
+            if ans != QMessageBox.StandardButton.Yes:
+                return
+        # Des couches vecteurs deja calees ont pu etre personnalisees : on ne les remplace pas sans le dire.
+        src_key = VL.source_key(self._norm, self.path, self.page)
+        groups, _anywhere, _in_groups, ids = self._vec_replaced(out_gpkg, out_tif, src_key, (self.path, self.page))
+        if VL.has_unsaved(project, ids):
+            QMessageBox.warning(self, i18n.tr("err_title"), i18n.tr("err_unsaved_edits"))
+            return
+        if groups or (ours and os.path.exists(out_gpkg)) or any(
+                isinstance(project.mapLayer(i), QgsVectorLayer) for i in ids):
+            ans = QMessageBox.question(self, i18n.tr("err_title"), i18n.tr("confirm_replace_vec"),
+                                       QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                       QMessageBox.StandardButton.No)
+            if ans != QMessageBox.StandardButton.Yes:
+                return
+        try:
+            os.makedirs(folder, exist_ok=True)
+            if out_tif:
+                os.makedirs(os.path.dirname(out_tif), exist_ok=True)
+        except OSError as exc:
+            QMessageBox.critical(self, i18n.tr("err_title"), i18n.tr("err_write", detail=str(exc)))
+            return
+        crs = QgsCoordinateReferenceSystem(self.out_crs)
+        gt = self.fit["gt"]                             # pixels de l'image rendue -> carte
+        h, w = self.arr.shape[:2]
+        sx, sy = w / float(data.width_pt), h / float(data.height_pt)
+        matrix = (gt[1] * sx, gt[2] * sy, gt[0], gt[4] * sx, gt[5] * sy, gt[3])     # points de page -> carte
+        # Fichiers temporaires voisins : un echec laisse les anciens fichiers intacts.
+        tmp_gpkg = os.path.join(folder, stem + ".part.gpkg")
+        tmp_tif = os.path.splitext(out_tif)[0] + ".part.tif" if out_tif else None
+        key = (self._key_rgb(), self.sld_tol.value()) if self.sw_key.isChecked() else None
+        image = (self.arr, gt, tmp_tif, key) if out_tif else None
+        self._ctx = {"out_gpkg": out_gpkg, "out_tif": out_tif, "tmp_gpkg": tmp_gpkg, "tmp_tif": tmp_tif,
+                     "stem": stem, "folder": folder, "crs": crs, "flat": data.kind == "flat",
+                     "colors": OrderedDict((g.key, g.color) for g in data.groups), "path": self.path,
+                     "page": self.page, "saving": self._saving}
+        adding = self.chk_add.isChecked()
+        span = 50 if adding else 100
+        self._plan = ({"tif": (0, span * 6 // 10), "vec": (span * 6 // 10, span - span * 6 // 10)} if out_tif
+                      else {"vec": (0, span)})
+        if adding:
+            self._plan["layers"] = (50, 50)
+        self._set_busy(True)
+        self.lbl_status.setText(i18n.tr("status_writing_vec"))
+        worker = VecWriteWorker(data, tmp_gpkg, crs.toWkt(), matrix, choice, image, self)
+        worker.progressed.connect(self._vec_write_progress)
+        worker.succeeded.connect(self._vec_done)
+        worker.failed.connect(self._vec_write_failed)
+        worker.finished.connect(worker.deleteLater)
+        self._worker = worker
+        worker.start()
+
+    def _vec_write_progress(self, stage, pct):
+        start, width = self._plan.get(stage, (0, 100))
+        self.progress.setValue(int(start + width * pct / 100.0))
+        self.lbl_status.setText(i18n.tr("status_writing" if stage == "tif" else "status_writing_vec"))
+
+    def _vec_cleanup(self):
+        ctx = getattr(self, "_ctx", None) or {}
+        for key in ("tmp_gpkg", "tmp_tif"):
+            tmp = ctx.get(key)
+            if tmp and os.path.exists(tmp):
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass                                  # fichier verrouille : il sera remplace au prochain essai
+
+    def _vec_write_failed(self, detail):
+        self._worker = None
+        self._vec_cleanup()
+        self._set_busy(False)
+        self.log(i18n.tr("log_error", detail=detail))
+        QMessageBox.critical(self, i18n.tr("err_title"), i18n.tr("err_write", detail=detail))
+
+    def _vec_replaced(self, out_gpkg, out_tif, src_key, key):
+        """Ce qu'un calage vecteur remplacerait : (groupes, fichiers, fichiers des groupes, couches)."""
+        project, norm = QgsProject.instance(), self._norm
+        groups = VL.find_groups(project, out_gpkg, src_key, norm)
+        anywhere = {norm(out_gpkg)}
+        if out_tif:                                       # l'ancienne image calee de cette page
+            anywhere |= {norm(p) for p in (out_tif, self._outputs.get(key)) if p}
+        in_groups = {g.customProperty(mark) for g in groups for mark in (VL.MARK_GPKG, VL.MARK_TIF)} - {None}
+        return groups, anywhere, in_groups, VL.affected(project, groups, anywhere, in_groups, norm)
+
+    def _vec_done(self, res):
+        self._worker = None
+        ctx, project, norm = self._ctx, QgsProject.instance(), self._norm
+        if self._closed:                                  # plugin decharge pendant l'ecriture
+            self._vec_cleanup()
+            return
+        out_gpkg, out_tif = ctx["out_gpkg"], ctx["out_tif"]
+        key = (ctx["path"], ctx["page"])
+        src_key = VL.source_key(norm, ctx["path"], ctx["page"])
+        groups, anywhere, in_groups, ids = self._vec_replaced(out_gpkg, out_tif, src_key, key)
+        if VL.has_unsaved(project, ids):                  # edition commencee pendant l'ecriture
+            self._vec_cleanup()
+            self._set_busy(False)
+            QMessageBox.warning(self, i18n.tr("err_title"), i18n.tr("err_unsaved_edits"))
+            return
+        saved = os.path.join(tempfile.gettempdir(), "caleplan_%d_restore.qlr" % os.getpid())
+        ctx["backup"] = saved if VL.backup(project, groups, ids, saved) else None
+        # couches retirees AVANT d'ecraser les fichiers (verrou Windows)
+        place, image = VL.take_old(project, groups, anywhere, in_groups, norm)
+        ctx.update(res=res, key=key, src_key=src_key, place=place, image=image, replaced=bool(groups))
+        todo = [(ctx["tmp_gpkg"], out_gpkg)] + ([(ctx["tmp_tif"], out_tif)] if out_tif else [])
+        self._swapping = True
+        self._vec_swap(todo, 100)
+
+    @staticmethod
+    def _replace_all(todo):
+        """Remplace chaque `out` par son `tmp` : tous ou aucun. Leve OSError sans rien avoir change."""
+        done = []
+        try:
+            for _tmp, out in todo:
+                if os.path.exists(out):
+                    os.replace(out, out + ".old")
+                    done.append((out, out + ".old"))
+            for tmp, out in todo:
+                os.replace(tmp, out)
+                done.append((tmp, out))
+        except OSError:
+            for src, dst in reversed(done):
+                os.replace(dst, src)
+            raise
+        for _tmp, out in todo:
+            for stale in (out + ".old", out + ".aux.xml"):    # statistiques fausses pour le nouveau calage
+                try:
+                    os.remove(stale)
+                except OSError:
+                    pass                                  # absent ou verrouille : sans consequence
+
+    def _vec_swap(self, todo, tries):
+        """Remplace les anciens fichiers. Un rendu de la carte encore en cours les tient ouverts, et ne les
+        lache qu'en rendant la main a la boucle d'evenements : on reessaie par minuterie, sans bloquer."""
+        if not self._swapping:                            # abandonne (plugin decharge)
+            return
+        try:
+            self._replace_all(todo)
+        except OSError as exc:
+            if tries > 0:
+                QTimer.singleShot(150, lambda: self._vec_swap(todo, tries - 1))
+                return
+            self._swapping = False
+            self._vec_restore()
+            self._vec_cleanup()
+            self._set_busy(False)
+            self.log(i18n.tr("log_error", detail=str(exc)))
+            QMessageBox.critical(self, i18n.tr("err_title"), i18n.tr("err_write", detail=str(exc)))
+            return
+        self._swapping = False
+        self._vec_drop_backup()
+        self._vec_load()
+
+    def _vec_restore(self):
+        """Fichiers inchanges : les couches retirees reviennent dans le projet."""
+        ctx = self._ctx
+        if ctx.get("backup"):
+            place = ctx.get("place")
+            VL.restore(QgsProject.instance(), ctx["backup"], place[0] if place else None)
+            self._vec_drop_backup()
+
+    def _vec_drop_backup(self):
+        saved = self._ctx.pop("backup", None)
+        if saved and os.path.exists(saved):
+            try:
+                os.remove(saved)
+            except OSError:
+                pass                                      # fichier du dossier temporaire : sans consequence
+
+    def _vec_load(self):
+        """Les fichiers sont en place : couches dans le projet."""
+        ctx, project, norm = self._ctx, QgsProject.instance(), self._norm
+        out_gpkg, out_tif, res = ctx["out_gpkg"], ctx["out_tif"], ctx["res"]
+        key, src_key, place, image = ctx["key"], ctx["src_key"], ctx["place"], ctx["image"]
+        self._written_vec.add(norm(out_gpkg))
+        if out_tif:
+            self._written.add(norm(out_tif))
+            self._outputs[key] = out_tif
+        self.settings.setValue("CalePlan/out_dir", ctx["folder"])
+        tables = res["tables"]
+        self.log(i18n.tr("log_vec_written", layers=len(tables), objects=sum(t["count"] for t in tables))
+                 if tables else i18n.tr("vec_empty"))
+        ctx.update(files=[os.path.basename(p) for p in (out_gpkg, out_tif) if p], warped=res["warped"],
+                   empty=not tables)
+        add = self.chk_add.isChecked() or place is not None
+        raster = None
+        if out_tif and (add or image is not None or not ctx["saving"]):
+            raster = QgsRasterLayer(out_tif, ctx["stem"])
+            if raster.isValid():
+                raster.setCrs(ctx["crs"])
+                raster.setOpacity(image["opacity"] if image else self.sld_opacity.value() / 100.0)
+            else:
+                self.log(i18n.tr("log_error", detail=out_tif))
+                raster = None
+        if add:
+            # Les couches se creent UNE PAR UNE, la main revenant a l'interface entre deux.
+            group = "%s p%d" % (_sanitize(os.path.splitext(os.path.basename(ctx["path"]))[0]), ctx["page"] + 1)
+            if "layers" not in self._plan:
+                self._plan["layers"] = (self.progress.value(), 100 - self.progress.value())
+            self._builder = VL.Builder(project, out_gpkg, tables, group, ctx["crs"], norm, src_key,
+                                       flat=ctx["flat"], colors=ctx["colors"], raster=raster,
+                                       raster_visible=image["visible"] if image else True, place=place,
+                                       hide_texts=raster is not None)
+            self._vec_build_step()
+            return
+        if raster is not None:                            # sans fichier garde, la couche est la seule trace
+            project.addMapLayer(raster)
+        self._vec_finish(None)
+
+    def _vec_build_step(self):
+        b = self._builder
+        if b is None:
+            return
+        try:
+            finished = b.step()
+        except RuntimeError as exc:           # couche refusee par QGIS : on passe, le reste du groupe reste utile
+            self.log(i18n.tr("log_error", detail=str(exc)))
+            finished = b.done >= b.total
+        start, width = self._plan.get("layers", (0, 100))
+        self.progress.setValue(int(start + width * b.done / max(1, b.total)))
+        self.lbl_status.setText(i18n.tr("status_adding_layers", n=b.done, total=b.total))
+        if not finished:
+            QTimer.singleShot(0, self._vec_build_step)          # rend la main a la boucle d'evenements
+            return
+        for error in b.errors:
+            self.log(i18n.tr("log_error", detail=error))
+        added = b.added
+        self._builder = None
+        if self._ctx.get("place") is None and added:
+            DL.zoom_to(self.canvas, added)
+        self._vec_finish(added)
+
+    def _vec_finish(self, added):
+        ctx = self._ctx
+        extra = ""
+        if added is not None:
+            extra += i18n.tr("done_dxf_layers", n=len(added))
+            if ctx["replaced"]:
+                extra += i18n.tr("done_dxf_replaced")
+        self.canvas.refresh()
+        if ctx["warped"]:
+            extra += i18n.tr("done_resampled")
+        if ctx["out_tif"] and not ctx["saving"]:
+            extra += i18n.tr("done_temp")
+        self._set_busy(False)
+        msg = i18n.tr("done_dxf", files=" + ".join(ctx["files"]), extra=extra)
+        if ctx["empty"]:
+            msg += " " + i18n.tr("vec_empty")
+        self.lbl_status.setText(msg)
+        for path in (ctx["out_gpkg"], ctx["out_tif"]):
+            if path:
+                self.log(i18n.tr("log_written", path=path))
+        self.iface.messageBar().pushSuccess("CalePlan", msg)
+
     # ---------------------------------------------------------------- calage d'un DXF
     def _go_dxf(self):
         want_dxf, want_gpkg = self.chk_out_dxf.isChecked(), self.chk_out_gpkg.isChecked()
@@ -1623,7 +2366,13 @@ class CalePlanDialog(QDialog):
             out_gpkg = os.path.join(folder, stem + ".gpkg")
         targets = ([out_dxf] if want_dxf else []) + ([out_gpkg] if want_gpkg else [])
         for t in targets:
-            known = self._norm(t) in self._written or bool(DL.vector_layers_for(QgsProject.instance(), t, self._norm))
+            project = QgsProject.instance()
+            old = DL.vector_layers_for(project, t, self._norm)
+            if VL.has_unsaved(project, [lay.id() for lay in old]):
+                QMessageBox.warning(self, i18n.tr("err_title"), i18n.tr("err_unsaved_edits"))
+                return
+            vectors = self._norm(t) in self._written_vec or bool(VL.find_groups(project, t, "", self._norm))
+            known = not vectors and (self._norm(t) in self._written or bool(old))
             if os.path.exists(t) and not known:
                 ans = QMessageBox.question(self, i18n.tr("err_title"),
                                            i18n.tr("confirm_overwrite", name=os.path.basename(t)))
@@ -1873,6 +2622,10 @@ class CalePlanDialog(QDialog):
         self.progress.setValue(0)
         for w in (self.btn_open, self.cmb_dpi, self.lst_pages, self.btn_go, self.view):
             w.setEnabled(not busy)
+        if self._vec_state():                  # PDF : sorties, contenu et bouton « Caler » selon l'etat
+            self._vec_ui()
+            if not busy:
+                self._update_go()
 
     def _error_box(self, exc):
         key = {"no_pdf_backend": "err_no_backend", "encrypted": "err_encrypted",
@@ -1883,6 +2636,9 @@ class CalePlanDialog(QDialog):
     def showEvent(self, e):
         super().showEvent(e)
         self._redraw_markers()
+        if self.path and not self._busy and self._vec_worker is None and self._vec_id() not in self._vec_cache:
+            self._vec_sync()                    # lecture abandonnee a la fermeture : elle reprend
+            self._vec_changed()
 
     def hideEvent(self, e):
         super().hideEvent(e)
@@ -1890,16 +2646,28 @@ class CalePlanDialog(QDialog):
             for m in self._markers:
                 self.canvas.scene().removeItem(m)
             self._markers = []
+            if not e.spontaneous():             # fermee (Echap compris), pas seulement reduite
+                self._vec_cancel()
 
     def closeEvent(self, e):
         self._cancel_pending()
+        self._vec_cancel()
         super().closeEvent(e)
 
     def shutdown(self):
         """Appele au dechargement du plugin."""
+        self._closed = True
+        if self._swapping:            # remplacement en attente : on rend les couches retirees
+            self._swapping = False
+            self._vec_restore()
+            self._vec_cleanup()
         self._thumb_todo = []
         self._preview_timer.stop()
+        self._vec_cancel()
+        for worker in list(self._vec_workers):
+            worker.wait(60000)
         if self._worker is not None:
+            self._worker.requestInterruption()
             self._worker.wait(30000)
         if self._installer is not None:
             self._installer.wait(60000)

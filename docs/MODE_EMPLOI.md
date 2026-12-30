@@ -20,10 +20,11 @@ Le principe : vous montrez un endroit sur le plan, puis **le même endroit** sur
 9. [La couleur transparente](#transparence)
 10. [Enregistrer et recaler](#enregistrer)
 11. [Caler un DXF](#dxf)
-12. [Travailler dans un autre système de coordonnées](#scr)
-13. [Tous les boutons et raccourcis](#boutons)
-14. [Un problème ?](#probleme)
-15. [Limites](#limites)
+12. [Reprendre les vecteurs d'un PDF](#vecteurs)
+13. [Travailler dans un autre système de coordonnées](#scr)
+14. [Tous les boutons et raccourcis](#boutons)
+15. [Un problème ?](#probleme)
+16. [Limites](#limites)
 
 ---
 
@@ -119,6 +120,7 @@ En bas : un résumé, un message d'état, la barre de progression et les boutons
 - Au-delà de 12 000 pixels de côté, CalePlan réduit la résolution et l'indique.
 - Chaque page garde ses propres repères. **Ouvrir un autre fichier efface tous les repères.**
 - Un PDF protégé par mot de passe n'est pas lu.
+- Un PDF vectoriel peut aussi donner des [couches vecteur](#vecteurs).
 - **PyMuPDF** est recommandé pour lire les PDF (`pip install pymupdf` dans le Python de QGIS). Sans lui, CalePlan utilise le lecteur fourni avec QGIS. Les images n'ont besoin de rien.
 
 ![Les vignettes des quatre pages](mode_emploi/02_pdf_ouvert.webp)
@@ -342,8 +344,47 @@ Un **groupe** porte le nom du DXF, avec un sous-groupe par calque. Les couches s
 
 ---
 
+<a name="vecteurs"></a>
+## 12. Reprendre les vecteurs d'un PDF
+
+Un PDF **vectoriel** (imprimé depuis un logiciel de dessin ou de SIG) contient de vrais traits. CalePlan peut les reprendre en **couches vecteur** calées. Un scan n'en contient pas.
+
+### La première fois
+
+La lecture des vecteurs demande **PyMuPDF** (licence AGPL, environ 20 Mo). S'il manque, le bouton **Installer PyMuPDF (AGPL)…** l'installe dans votre profil QGIS. Il faut une connexion internet.
+
+### Ouvrir et pointer
+
+1. Ouvrez le PDF et cliquez la page. Un bandeau indique ce qu'il contient : **avec calques**, **sans calque** (classement par couleur), ou **rien à extraire**.
+2. La lecture dure de quelques secondes à une vingtaine sur un grand plan. Vous pouvez poser vos repères pendant ce temps.
+3. Posez vos repères comme pour une image. Le clic s'accroche au sommet le plus proche (**Maj** : sans accrochage).
+
+### Choisir ce qui est produit
+
+- **Vecteurs** : les couches, écrites dans un GeoPackage, toujours dans le dossier choisi.
+- **Image calée** : le GeoTIFF habituel, placé sous les vecteurs.
+- **Choisir…** (ligne *Contenu*) : cochez les calques, ou les couleurs, à reprendre. Les textes et les **motifs de texture** (herbe, hachures répétées) ont leur propre case ; les motifs sont écartés par défaut.
+
+### Dans QGIS
+
+Un **groupe** « nom du PDF p1 » s'ouvre en haut du panneau Couches.
+
+- PDF **avec calques** : un sous-groupe par calque, couches **(F)** surfaces, **(L)** lignes, **(T)** textes.
+- PDF **sans calque** : couches **Surfaces** et **Lignes**, avec une case par couleur, et **Textes**.
+- Si l'image calée est produite, les textes sont chargés **décochés** (l'image les montre déjà).
+
+Ces couches sont des couches ordinaires : changez leur style, déplacez un sommet, ajoutez ou supprimez un objet. Un calque de plusieurs couleurs a une classe par couleur : double-cliquez une classe pour la changer. Une valeur qui varie d'un objet à l'autre (l'épaisseur des traits, par exemple) est lue dans les champs : modifiez alors le champ, ou retirez l'expression dans le style. Un nouveau calage **remplace** le groupe : CalePlan le demande d'abord, car vos modifications seraient perdues. Renommer le groupe ne suffit pas : pour les garder, exportez d'abord ces couches dans un autre fichier.
+
+### Ce qui diffère du PDF
+
+- La police, le gras et le halo des textes ne sont pas reproduits.
+- Sans calque, toutes les lignes passent au-dessus de toutes les surfaces.
+- La reprise a été essayée sur des PDF produits par QGIS. Elle n'a **pas encore été essayée** sur des PDF AutoCAD ou Covadis : contrôlez le résultat.
+
+---
+
 <a name="scr"></a>
-## 12. Travailler dans un autre système de coordonnées
+## 13. Travailler dans un autre système de coordonnées
 
 Par défaut, CalePlan utilise le système du projet. Si votre plan est coté dans un autre système (par exemple CC46), choisissez-le dans la liste **SCR**.
 
@@ -358,7 +399,7 @@ Un système **en degrés** (WGS 84) est refusé : choisissez un système en mèt
 ---
 
 <a name="boutons"></a>
-## 13. Tous les boutons et raccourcis
+## 14. Tous les boutons et raccourcis
 
 ### Boutons
 
@@ -391,7 +432,7 @@ Un système **en degrés** (WGS 84) est refusé : choisissez un système en mèt
 | Glisser | Se déplacer. |
 | Clic droit ou **Entrée** | Terminer la polyligne. |
 | **Échap** | Quitter la pipette, abandonner la polyligne en cours. Sinon, ferme la fenêtre. |
-| **Maj** (DXF) | Cliquer sans accrochage. |
+| **Maj** (DXF, PDF vectoriel) | Cliquer sans accrochage. |
 
 | Sur la carte | Effet |
 |---|---|
@@ -405,7 +446,7 @@ Les repères restent dessinés sur la carte tant que la fenêtre est ouverte.
 ---
 
 <a name="probleme"></a>
-## 14. Un problème ?
+## 15. Un problème ?
 
 | Vous voyez | Que faire |
 |---|---|
@@ -421,7 +462,9 @@ Les repères restent dessinés sur la carte tant que la fenêtre est ouverte.
 | « L'installation d'ezdxf a échoué » | Lancez la commande affichée dans l'**OSGeo4W Shell**. |
 | « Ce DXF ne contient aucun objet dessinable » | Le dessin est en présentation : placez-le dans l'espace objet. |
 | « Indiquez un nom de fichier de sortie » | Remplissez la case du nom, zone ④. |
-| « Cochez au moins une sortie » | DXF : cochez **DXF**, **GeoPackage**, ou les deux. |
+| « Cochez au moins une sortie » | DXF : cochez **DXF**, **GeoPackage**, ou les deux. PDF vectoriel : **Vecteurs**, **Image calée**, ou les deux. |
+| « Une couche à remplacer a des modifications non enregistrées » | Enregistrez ou annulez vos modifications, puis **Caler** de nouveau. |
+| « PDF image : rien à extraire » | La page est un scan : seule l'image peut être calée. |
 | « Points alignés : calage en similitude » | Simple avertissement. Ajoutez un point hors de la ligne pour corriger la déformation. |
 | « Lecture impossible » ou « Page introuvable » | Le fichier est abîmé ou a changé. Ouvrez-le ailleurs, puis réenregistrez-le. |
 | « Lecture du DXF impossible » | Réenregistrez le dessin en DXF depuis votre logiciel de dessin. |
@@ -434,10 +477,10 @@ Les repères restent dessinés sur la carte tant que la fenêtre est ouverte.
 ---
 
 <a name="limites"></a>
-## 15. Limites
+## 16. Limites
 
 - Transformations disponibles : similitude et affine. Pas de correction de perspective ni de déformation locale.
-- Un PDF devient une **image** : ses traits ne restent pas vectoriels.
+- Vecteurs d'un PDF : voir les [différences](#vecteurs). Un scan reste une image.
 - Un DXF est calé par similitude seulement.
 - Une seule couleur transparente.
 - QGIS 4 : le code est prévu pour, mais **pas encore testé**.
