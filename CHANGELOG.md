@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.0.0] - 2026-12-30
+
+### Changed
+- CalePlan demande désormais **QGIS 3.44 ou plus récent** (3.28 auparavant). Le calage est inchangé.
+- QGIS 3.44 or later is now required (previously 3.28). Georeferencing itself is unchanged.
+
 ## [1.2.1] - 2026-12-29
 
 ### Added

@@ -4,8 +4,8 @@
 
 **Cale un PDF (la page de votre choix), une image ou un DXF sur la carte QGIS : un clic sur le plan, un clic sur la carte, et le plan calé s'ajoute au projet.**
 
-[![QGIS](https://img.shields.io/badge/QGIS-3.28%2B-green?logo=qgis&logoColor=white)](https://qgis.org)
-[![Version](https://img.shields.io/badge/version-1.2.1-blue)](metadata.txt)
+[![QGIS](https://img.shields.io/badge/QGIS-3.44%2B-green?logo=qgis&logoColor=white)](https://qgis.org)
+[![Version](https://img.shields.io/badge/version-2.0.0-blue)](metadata.txt)
 [![License](https://img.shields.io/badge/license-GPL%20v3-orange)](LICENSE)
 [![Interface](https://img.shields.io/badge/interface-FR%20%7C%20EN%20%7C%20ES%20%7C%20PT%20%7C%20DE-1f6feb)](#français)
 
@@ -64,7 +64,7 @@ Fini l'aller-retour entre le géoréférenceur, le choix de la page d'un PDF et 
 
 > **Pour un DXF** : la bibliothèque [ezdxf](https://ezdxf.mozman.at/) (licence MIT, environ 12 Mo) est nécessaire. Le plugin propose de l'installer au premier DXF ouvert ; après une mise à jour du plugin, il peut le proposer de nouveau.
 
-- QGIS 3.28 ou plus. Le code est écrit pour Qt 5 et Qt 6 (`supportsQt6`), mais **QGIS 4 n'a pas encore été testé**.
+- QGIS 3.44 ou plus. Le code est écrit pour Qt 5 et Qt 6 (`supportsQt6`), mais **QGIS 4 n'a pas encore été testé**.
 - Un SCR de projet **projeté** (par exemple EPSG:2154) : en degrés, le calage est refusé.
 
 ### Installation
@@ -154,7 +154,7 @@ No more juggling between the georeferencer, picking a PDF page and adding the la
 
 > **For a DXF**: the [ezdxf](https://ezdxf.mozman.at/) library (MIT licence, about 12 MB) is required. The plugin offers to install it when the first DXF is opened; after a plugin update it may offer it again.
 
-- QGIS 3.28 or later. The code targets Qt 5 and Qt 6 (`supportsQt6`), but **QGIS 4 has not been tested yet**.
+- QGIS 3.44 or later. The code targets Qt 5 and Qt 6 (`supportsQt6`), but **QGIS 4 has not been tested yet**.
 - A **projected** project CRS (e.g. EPSG:2154): in degrees the fit is refused.
 
 ### Installation
@@ -213,7 +213,7 @@ CalePlan abre un PDF de varias páginas (miniaturas, elección de la página) o 
 - Error por punto y error cuadrático medio; avisos para puntos alineados, idénticos o muy cercanos, efecto espejo y SRC geográfico.
 - Color transparente con cuentagotas, tolerancia y vista previa sobre damero (banda alfa en el GeoTIFF).
 - GeoTIFF DEFLATE con pirámides; zoom con la rueda centrado en el cursor; interfaz en 5 idiomas.
-- Requisitos: QGIS 3.28 o superior; PyMuPDF recomendado para los PDF (si no, se usa el controlador PDF de GDAL). QGIS 4 aún no se ha probado.
+- Requisitos: QGIS 3.44 o superior; PyMuPDF recomendado para los PDF (si no, se usa el controlador PDF de GDAL). QGIS 4 aún no se ha probado.
 
 ### Instalación
 
@@ -239,7 +239,7 @@ O CalePlan abre um PDF com várias páginas (miniaturas, escolha da página) ou 
 - Erro por ponto e erro quadrático médio; avisos para pontos alinhados, idênticos ou muito próximos, efeito espelho e SRC geográfico.
 - Cor transparente com conta-gotas, tolerância e pré-visualização em tabuleiro (banda alfa no GeoTIFF).
 - GeoTIFF DEFLATE com pirâmides; zoom com a roda centrado no cursor; interface em 5 idiomas.
-- Requisitos: QGIS 3.28 ou superior; PyMuPDF recomendado para os PDF (caso contrário usa-se o controlador PDF do GDAL). O QGIS 4 ainda não foi testado.
+- Requisitos: QGIS 3.44 ou superior; PyMuPDF recomendado para os PDF (caso contrário usa-se o controlador PDF do GDAL). O QGIS 4 ainda não foi testado.
 
 ### Instalação
 
@@ -265,7 +265,7 @@ CalePlan öffnet ein mehrseitiges PDF (Vorschaubilder, Seitenwahl) oder ein Bild
 - Fehler pro Punkt und mittlerer quadratischer Fehler; Warnungen bei kollinearen, identischen oder sehr nahen Punkten, Spiegelung und geographischem KBS.
 - Transparente Farbe mit Pipette, Toleranz und Vorschau auf Schachbrett (Alphakanal im GeoTIFF).
 - GeoTIFF mit DEFLATE und Übersichten; Mausrad-Zoom auf den Cursor; Oberfläche in 5 Sprachen.
-- Voraussetzungen: QGIS 3.28 oder neuer; PyMuPDF für PDFs empfohlen (sonst der GDAL-PDF-Treiber). QGIS 4 wurde noch nicht getestet.
+- Voraussetzungen: QGIS 3.44 oder neuer; PyMuPDF für PDFs empfohlen (sonst der GDAL-PDF-Treiber). QGIS 4 wurde noch nicht getestet.
 
 ### Installation
 
@@ -289,6 +289,7 @@ L'écriture du GeoTIFF se fait dans un fil séparé : l'interface reste libre pe
 
 | Version | Notes |
 |---------|-------|
+| **2.0.0** | QGIS 3.44 ou plus récent est requis — aucun changement du calage |
 | **1.2.1** | Mode d'emploi illustré, ouvert par un bouton de la fenêtre et de « À propos » |
 | **1.2.0** | Calage d'un DXF (sorties DXF et GeoPackage, un sous-groupe par calque) — polylignes de calage — repères visibles sur la carte — puce « Enregistrer le GeoTIFF », décochée par défaut |
 | **1.0.1** | Publication automatique par tag (workflow GitHub) — logo en tête du README — aucun changement de fonctionnement |
