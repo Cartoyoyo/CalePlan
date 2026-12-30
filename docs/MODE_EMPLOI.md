@@ -353,17 +353,25 @@ Un PDF **vectoriel** (imprimé depuis un logiciel de dessin ou de SIG) contient 
 
 La lecture des vecteurs demande **PyMuPDF** (licence AGPL, environ 20 Mo). S'il manque, le bouton **Installer PyMuPDF (AGPL)…** l'installe dans votre profil QGIS. Il faut une connexion internet.
 
+![Bandeau et bouton d'installation de PyMuPDF](mode_emploi/34_vec_installer.webp)
+
 ### Ouvrir et pointer
 
 1. Ouvrez le PDF et cliquez la page. Un bandeau indique ce qu'il contient : **avec calques**, **sans calque** (classement par couleur), ou **rien à extraire**.
 2. La lecture dure de quelques secondes à une vingtaine sur un grand plan. Vous pouvez poser vos repères pendant ce temps.
 3. Posez vos repères comme pour une image. Le clic s'accroche au sommet le plus proche (**Maj** : sans accrochage).
 
+![Bandeau « PDF vectoriel avec calques »](mode_emploi/35_vec_ouvert.webp)
+
 ### Choisir ce qui est produit
 
 - **Vecteurs** : les couches, écrites dans un GeoPackage, toujours dans le dossier choisi.
 - **Image calée** : le GeoTIFF habituel, placé sous les vecteurs.
 - **Choisir…** (ligne *Contenu*) : cochez les calques, ou les couleurs, à reprendre. Les textes et les **motifs de texture** (herbe, hachures répétées) ont leur propre case ; les motifs sont écartés par défaut.
+
+![Lignes Produire et Contenu](mode_emploi/36_vec_sorties.webp)
+
+![Choix des calques à reprendre](mode_emploi/37_vec_contenu.webp)
 
 ### Dans QGIS
 
@@ -373,7 +381,11 @@ Un **groupe** « nom du PDF p1 » s'ouvre en haut du panneau Couches.
 - PDF **sans calque** : couches **Surfaces** et **Lignes**, avec une case par couleur, et **Textes**.
 - Si l'image calée est produite, les textes sont chargés **décochés** (l'image les montre déjà).
 
+![Groupe du PDF dans le panneau des couches](mode_emploi/38_vec_qgis.webp)
+
 Ces couches sont des couches ordinaires : changez leur style, déplacez un sommet, ajoutez ou supprimez un objet. Un calque de plusieurs couleurs a une classe par couleur : double-cliquez une classe pour la changer. Une valeur qui varie d'un objet à l'autre (l'épaisseur des traits, par exemple) est lue dans les champs : modifiez alors le champ, ou retirez l'expression dans le style. Un nouveau calage **remplace** le groupe : CalePlan le demande d'abord, car vos modifications seraient perdues. Renommer le groupe ne suffit pas : pour les garder, exportez d'abord ces couches dans un autre fichier.
+
+![Places, noues et allées recolorées dans QGIS](mode_emploi/39_vec_style.webp)
 
 ### Ce qui diffère du PDF
 
